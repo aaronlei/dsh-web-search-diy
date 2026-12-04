@@ -312,6 +312,7 @@ export const ru: Record<string, string> = {
 	obsAllErrorCodes: "Все коды",
 	obsErrorFilter: "Код ошибки",
 	obsImportDone: "Проверено сессий: {sessions}, импортировано: {imported} (цель распознана: {identified}), обновлено: {updated}, уже есть: {skipped}, вне диапазона: {filtered}",
+	obsImportSqlite: "Журналы сессий JSONL не найдены: профиль хранит сессии в SQLite (sessions.sqlite), а импорт истории читает только журналы JSONL.",
 	obsRange_24h: "24 часа",
 	obsRange_7d: "7 дней",
 	obsRange_30d: "30 дней",

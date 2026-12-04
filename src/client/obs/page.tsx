@@ -92,13 +92,15 @@ export function ObsPage({ t }: { t: (key: string) => string }) {
 				}
 				if (status.state === "done" && status.result !== undefined) {
 					const result: ImportResult = status.result;
-					setImported(t("obsImportDone")
+					const done = t("obsImportDone")
 						.replace("{sessions}", String(result.sessions))
 						.replace("{imported}", String(result.imported))
 						.replace("{skipped}", String(result.skipped))
 						.replace("{filtered}", String(result.filtered))
 						.replace("{identified}", String(result.identified))
-						.replace("{updated}", String(result.updated)));
+						.replace("{updated}", String(result.updated));
+					/** 没有 JSONL 日志、却存在 SQLite 会话库时补一句存储形态，避免只看到“导入 0 条”。 */
+					setImported(result.sessionStore === "sqlite" ? `${done} ${t("obsImportSqlite")}` : done);
 					refresh();
 					break;
 				}

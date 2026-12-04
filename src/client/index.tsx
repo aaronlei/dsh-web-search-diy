@@ -2,7 +2,8 @@
  * dsh-web-search-diy — client 配置卡片入口（2.0：搜索形态 → 协议 → 厂商）。
  *
  * 注册到侧栏「插件」页本插件卡片的 `plugins.bundle.config` 槽位；点击已安装插件列表
- * 中的本插件卡片即直接进入配置页，`summary` 是兜底的一句话简介，`page` 是带保存控件的整页表单。
+ * 中的本插件卡片即直接进入配置页。DSH 0.2.3 起该槽位只渲染 `page` 视图（带保存控件的
+ * 整页表单），卡片一句话简介由 `locale/*.json` 的 `meta.description` 提供。
  *
  * 2.0 起 Client 不再硬编码厂商默认值：`GET /api/web-search-diy/config` 下发完整
  * catalog，`page.tsx` 只负责三层选择、按 `fields` 渲染表单、把草稿按
@@ -43,7 +44,7 @@ function apply(ctx: PluginContext): void {
 			name: "plugins.bundle.config",
 			key: ID,
 			locale: NS
-		}, (props) => props.view === "summary" ? props.t("description") : <PluginPage t={props.t} />));
+		}, (props) => <PluginPage t={props.t} />));
 	}, `${ID}: plugins.bundle.config registration`);
 }
 //#endregion

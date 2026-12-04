@@ -101,6 +101,12 @@ export interface ImportResult {
 	readonly identified: number;
 	/** 已存在但补全了 target 的记录数。 */
 	readonly updated: number;
+	/**
+	 * 会话日志来自 SQLite 存储时给出的诊断：0.2.3 起
+	 * `session-persistence-sqlite` 把事件写进 `<sessions>/.segments/sessions.sqlite`，
+	 * 那里没有 JSONL 可扫，导入结果必然为空。省略表示默认的 JSONL 日志。
+	 */
+	readonly sessionStore?: "sqlite";
 }
 
 /** 会话根目录；`DSH_HOME` 为空串时回落到 `~/.dsh`。 */
@@ -108,6 +114,11 @@ function sessionsRoot(): string {
 	const home = process.env.DSH_HOME?.trim();
 	const root = home !== void 0 && home.length > 0 ? home : join(homedir(), ".dsh");
 	return join(root, "sessions");
+}
+
+/** SQLite 会话库路径：`<sessions>/.segments/sessions.sqlite`（替换默认持久化时才有）。 */
+function sqliteStorePath(root: string): string {
+	return join(root, ".segments", "sessions.sqlite");
 }
 
 /** 一个待扫描的会话文件。 */
@@ -255,7 +266,8 @@ export interface ImportOptions {
  * @returns 导入统计。
  */
 export async function importHistorical(store: ObservationStore, options: ImportOptions = {}): Promise<ImportResult> {
-	const files = listSessionFiles(options.root ?? sessionsRoot());
+	const root = options.root ?? sessionsRoot();
+	const files = listSessionFiles(root);
 	const endpointIndex = targetIndexOfCatalog();
 	const result = { sessions: files.length, calls: 0, imported: 0, skipped: 0, failed: 0, filtered: 0, identified: 0, updated: 0 };
 	for (let index = 0; index < files.length; index += 1) {
@@ -312,5 +324,11 @@ export async function importHistorical(store: ObservationStore, options: ImportO
 			options.onProgress?.(index + 1, files.length);
 		}
 	}
+	/**
+	 * 一个会话日志都没扫到、却存在 SQLite 会话库时明确报告存储形态，否则用户只会看到
+	 * “导入 0 条”而无从判断原因。默认持久化是 JSONL，只有替换为
+	 * `session-persistence-sqlite` 的部署才没有日志可扫。
+	 */
+	if (files.length === 0 && existsSync(sqliteStorePath(root))) return { ...result, sessionStore: "sqlite" };
 	return result;
 }

@@ -2,7 +2,7 @@
  * Stub-environment smoke test for lib/client.js (2.0 contract).
  *
  * Covers the browser-side contract without a live dsh web:
- *   1. registration path (apply → slots.inject → register) and both views;
+ *   1. registration path (apply → slots.inject → register) and the page view;
  *   2. the catalog-driven form: fields come from GET /config, not from hardcoded
  *      per-mode lists, and placeholders are the catalog defaults;
  *   3. three-layer selection — switching protocol/vendor re-renders that target's
@@ -194,8 +194,7 @@ for (const language of expectedLanguages) {
 	}
 }
 
-const summary = registered.component({ t, view: "summary" });
-if (typeof summary !== "string" || summary.length === 0 || summary === "description") throw new Error("bad summary");
+/** dsh 0.2.3 renders only `view: 'page'` for a bundle's configuration entry. */
 const page = registered.component({ t, view: "page" });
 if (page.$$type !== "jsx" || typeof page.type !== "function") throw new Error("page view is not the form component");
 

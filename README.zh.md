@@ -227,6 +227,7 @@ dsh plugin --profile web add link:./dsh-web-search-diy
 - **纯工具**：结构化结果直接成为 `sources[]`，`contentField` 的长正文写入 `source.summary`，前若干条摘要拼成 `content`；没有模型回合。
 - **思考档位降级**：按 `reasoning.effort` → `output_config` → `thinking` → `reasoning_effort` 顺序逐个移除后重试。
 - **响应解码**：按字节读取并按 gzip/zlib 魔数解压，设置 8 MiB 线上与 16 MiB 解码上限。
+- **provider 选择**：本 bundle 的 patch 固定 `web.searchProvider: diy-search`，所有 `web_search` 都走本插件。DSH 0.2.2-rc.4 起内置 `web` 行不再写默认值，改为按模型路由偏好 `deepseek-official` / `deepseek-search-api`；在 Web 搜索设置页选「Automatic」会移除这个固定值，官方 provider 随即接管，直到重新选择 `diy-search`。
 
 ### 观测与历史导入
 
@@ -276,6 +277,7 @@ OpenAI、Anthropic、OpenRouter 尚未实测；有这些端点的实际结果，
 - **观测库依赖 `node:sqlite`**：Node 构建不提供该模块、目录不可写或数据库损坏时，观测整层禁用（只告警一次），搜索本身不受影响。
 - **观测库保留上限**：最近 50,000 条，不按时间自动删除；历史导入的记录同样受这个上限约束。
 - **历史导入只能还原会话日志里出现过的调用**：旧版本会话既没有请求事件、端点又匹配不上 catalog 默认值时，target 只能标为「历史记录」，无法反推；这类记录重跑导入也不会改变。
+- **历史导入只读 JSONL 会话日志**：把默认持久化换成 `session-persistence-sqlite` 的 profile，会话都在 `<sessions>/.segments/sessions.sqlite`；扫不到任何 JSONL 日志时，导入页会提示该存储形态，而不是导入数据。
 - **测试与比对记录默认不计入统计**：工具条勾选「包含测试连接」后才纳入；测试连接固定使用 `OpenAI` 查询词。
 - **时间范围按浏览器本地时区的自然日**：自定义结束日包含当天整天，跨时区查看时边界随浏览器时区变化。
 

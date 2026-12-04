@@ -312,6 +312,7 @@ export const ja: Record<string, string> = {
 	obsAllErrorCodes: "すべてのエラーコード",
 	obsErrorFilter: "エラーコード",
 	obsImportDone: "{sessions} セッションを走査、{imported} 件を追加（target 識別 {identified} 件）、{updated} 件を更新、既存 {skipped} 件、範囲外 {filtered} 件",
+	obsImportSqlite: "JSONL のセッションログが見つかりません。このプロファイルは SQLite（sessions.sqlite）にセッションを保存しており、履歴インポートは JSONL ログのみ対応です。",
 	obsRange_24h: "24 時間",
 	obsRange_7d: "7 日間",
 	obsRange_30d: "30 日間",

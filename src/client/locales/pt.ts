@@ -312,6 +312,7 @@ export const pt: Record<string, string> = {
 	obsAllErrorCodes: "Todos os códigos",
 	obsErrorFilter: "Código de erro",
 	obsImportDone: "{sessions} sessões verificadas, {imported} importadas (destino identificado em {identified}), {updated} atualizadas, já existentes {skipped}, fora do intervalo {filtered}",
+	obsImportSqlite: "Nenhum log de sessão JSONL encontrado: este perfil armazena sessões em SQLite (sessions.sqlite) e a importação histórica lê apenas logs JSONL.",
 	obsRange_24h: "24 horas",
 	obsRange_7d: "7 dias",
 	obsRange_30d: "30 dias",

@@ -67,6 +67,8 @@ export interface ImportResult {
 	readonly filtered: number;
 	readonly identified: number;
 	readonly updated: number;
+	/** 会话日志来自 SQLite 存储（`sessions.sqlite`），此时没有 JSONL 可扫。 */
+	readonly sessionStore?: "sqlite";
 }
 
 /** 后台导入的进度快照。 */

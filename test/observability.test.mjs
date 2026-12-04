@@ -787,6 +787,22 @@ describe("schema migration", () => {
 });
 
 describe("historical import", () => {
+	it("reports the SQLite session store when no JSONL log exists", async () => {
+		const dir = tempDir();
+		const root = join(dir, "sessions");
+		mkdirSync(join(root, ".segments"), { recursive: true });
+		writeFileSync(join(root, ".segments", "sessions.sqlite"), "");
+		const store = ObservationStore.open({ path: join(dir, "observations.db") });
+		try {
+			const result = await importHistorical(store, { root });
+			assert.equal(result.sessions, 0);
+			assert.equal(result.sessionStore, "sqlite");
+		} finally {
+			store.close();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
 	it("imports web_search calls from session logs and stays idempotent", async () => {
 		const dir = tempDir();
 		const previous = process.env.DSH_HOME;

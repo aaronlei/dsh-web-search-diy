@@ -59,3 +59,31 @@ describe("webServer lifecycle", () => {
 		assert.equal(registered - disposed, 8, "no route from the previous server lingers");
 	});
 });
+
+describe("search provider lifecycle", () => {
+	it("unregisters the provider with the plugin fiber and re-registers on reload", async () => {
+		const ctx = new Context();
+		let registered = 0;
+		let disposed = 0;
+		ctx.provide("web", {
+			registerSearchProvider() {
+				registered += 1;
+				return () => {
+					disposed += 1;
+				};
+			}
+		});
+		const fiber = await ctx.plugin({ inject: ["web"], apply });
+		await settle();
+		assert.equal(registered, 1, "one provider registration per load");
+		await fiber.dispose();
+		await settle();
+		assert.equal(disposed, 1, "unloading the plugin must release the provider");
+		const reloaded = await ctx.plugin({ inject: ["web"], apply });
+		await settle();
+		assert.equal(registered, 2, "a reload registers a fresh provider instead of colliding");
+		await reloaded.dispose();
+		await settle();
+		assert.equal(disposed, 2);
+	});
+});

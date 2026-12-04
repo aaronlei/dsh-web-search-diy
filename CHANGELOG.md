@@ -5,6 +5,73 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.3] - 2026-12-05
+
+### Changed
+
+- **DSH 0.2.3-alpha.3 baseline.** `peerDependencies` now admit
+  `^0.2.3-alpha.3` beside the 0.2.2 lines, so a profile installed on 0.2.3 stops
+  reporting an unmet peer. dsh's own compatibility gate already admitted it
+  (`includePrerelease: true`); the bare pnpm/npm resolution did not, because a
+  caret range never matched a prerelease of another patch version.
+- **The client half builds against React 19 types.** DSH 0.2.3 serves React 19
+  to the shared module table and no longer ships the global `JSX` namespace, so
+  `react` is `^19.3.1`, `@types/react` is `~19.3.2`, and `renderField` returns
+  `react.JSX.Element`. Runtime behavior is unchanged: the bundle keeps `react`
+  external and only uses hooks.
+- **The bundle configuration entry renders the page view only.** DSH 0.2.3 asks
+  `plugins.bundle.config` for `view: 'page'` exclusively, so the dead `summary`
+  branch is gone; the one-line card description continues to come from
+  `locale/*.json` (`meta.description`).
+
+### Added
+
+- **Import diagnostics for the SQLite session store.** When no JSONL session log
+  is found but `<sessions>/.segments/sessions.sqlite` exists — a profile that
+  replaced the default persistence with `session-persistence-sqlite` — the
+  import result carries `sessionStore: "sqlite"` and the observability page
+  appends a localized note to the completion line (all eight languages) instead
+  of silently reporting zero rows.
+
+### Fixed
+
+- **Unloading the plugin releases its search provider.** The seam keeps
+  `registerSearchProvider` on its own fiber, so the returned disposer has to be
+  handed to this plugin's effect. Previously, disabling the plugin — or any
+  `plugin-manager` change that reloads a single row — left `diy-search`
+  registered: the next load collided with `WEB_DUPLICATE_PROVIDER`, and the
+  stale provider kept serving searches in the meantime. Verified on the real
+  0.2.3-alpha.3 seam: unloading empties the provider list and a reload
+  registers a fresh one.
+
+### Internal
+
+- Host tests: 193 (was 191). One case pins the SQLite session-store diagnostic
+  (`sessionStore: "sqlite")`, and the strict deep-equal assertion keeps that
+  field out of ordinary import results; another pins provider registration to
+  the plugin fiber, so unload disposes it and a reload does not collide.
+
+### Verified
+
+- **No host API change was needed for 0.2.3-alpha.3.** Re-checked against the
+  release: `ctx.web.registerSearchProvider` and the `WebSearchProvider` seam
+  (`request.llmProvider` and `ready(llmProvider)` are optional additions), the
+  `webServer.register({ kind: 'exact' })` route shape, `credentials`
+  `resolve`/`set`, `launchEnvironmentOf`, `session.append`, cordis 4.2's
+  `ctx.effect`/`ctx.inject`, the `web` / `web-search-deepseek` /
+  `web-deepseek-api` row ids (an unknown patch id only warns), the pinned
+  `searchProvider` / `fetchProvider` (`http`), and the client contracts
+  (`dsh.client`, `__ModuleLoader__`, `plugins.bundle.config`,
+  `locale.register(ns, dicts)`, the `locale:` `t` seat) all keep their shapes.
+  `tool-web` now gates `web_search` per Agent route and passes that route to
+  `ready()`; this provider ignores it and keeps resolving its own target's
+  credential chain.
+- **The shipped `web` row carries no `searchProvider` since 0.2.2-rc.4.** The
+  official default is now per model route (`deepseek-official` /
+  `deepseek-search-api`); this bundle's patch still pins `diy-search`, and
+  selecting "Automatic" on the Web search settings page is the one way to drop
+  that pin.
+
 ## [2.1.2] - 2026-11-19
 
 ### Added

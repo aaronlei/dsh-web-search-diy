@@ -227,6 +227,7 @@ you ──> chat LLM ──> web_search tool (model-independent)
 - **Standalone**: structured results become `sources[]`, the `contentField` long body becomes `source.summary`, and the first few snippets form `content`; there is no model turn.
 - **Effort fallback**: drop one knob at a time in the order `reasoning.effort` → `output_config` → `thinking` → `reasoning_effort` and retry.
 - **Decoding**: read as bytes and inflate by gzip/zlib magic, capped at 8 MiB on the wire and 16 MiB decoded.
+- **Provider selection**: this bundle's patch pins `web.searchProvider: diy-search`, so every `web_search` runs through this plugin. DSH 0.2.2-rc.4 stopped writing a default in the shipped `web` row and now prefers `deepseek-official` / `deepseek-search-api` per model route; picking "Automatic" on the Web search settings page drops the pin, and the official provider answers until `diy-search` is selected again.
 
 ### Observability and historical import
 
@@ -276,6 +277,7 @@ OpenAI, Anthropic, and OpenRouter are not verified yet; results for these endpoi
 - **Observability requires `node:sqlite`** — when the module is missing, the directory is unwritable, or the database is corrupt, the whole observability layer is disabled with one diagnostic; search is unaffected.
 - **The observation store keeps the latest 50,000 rows** — retention is not time-based, and imported history shares the same cap.
 - **Historical import can only recover calls present in session logs** — an older session with neither a request event nor an endpoint matching a catalog default keeps the `historical` target; re-running the import does not change it.
+- **Historical import reads JSONL session logs only** — a profile that replaced the default persistence with `session-persistence-sqlite` keeps its sessions in `<sessions>/.segments/sessions.sqlite`; when no JSONL log is found the import reports that storage kind instead of importing anything.
 - **Test and compare records are excluded by default** — enable "Include test connections" in the toolbar to count them. Test connections always use the fixed `OpenAI` query.
 - **Time ranges follow the browser's local day** — a custom end day includes the whole day, so boundaries shift with the viewer's time zone.
 

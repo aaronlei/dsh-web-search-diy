@@ -51,14 +51,19 @@ export function apply(ctx: Context): void {
 	};
 	const store = ObservationStore.open({ warn });
 	if (store !== void 0) ctx.effect(() => () => store.close(), `${name}: observability store`);
-	ctx.web.registerSearchProvider(new DiySearchProvider(
+	/**
+	 * 注册的 disposer 必须交给本插件的 effect。seam 把注册挂在自己的 fiber 上，
+	 * 插件被禁用或热重载时不会随之注销；残留的 `diy-search` 会让下一次加载撞上
+	 * `WEB_DUPLICATE_PROVIDER`，而且旧 provider 还会继续被选中。
+	 */
+	ctx.effect(() => ctx.web.registerSearchProvider(new DiySearchProvider(
 		() => resolveCurrentOptions(ctx, fallback),
 		{
 			warn,
 			...(store !== void 0 ? { onOutcome: (outcome) => store.record(outcome) } : {}),
 			sessionId: () => ctx.get("agents")?.currentInitiator()?.session.id
 		}
-	));
+	)), `${name}: search provider`);
 	// The config endpoint rides the webServer service when it appears (web
 	// profiles). Non-web compositions never provide webServer, so the inject
 	// simply never fires — no dedicated row or disabled flag is needed.

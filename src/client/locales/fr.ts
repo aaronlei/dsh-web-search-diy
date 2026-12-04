@@ -312,6 +312,7 @@ export const fr: Record<string, string> = {
 	obsAllErrorCodes: "Tous les codes",
 	obsErrorFilter: "Code d'erreur",
 	obsImportDone: "{sessions} sessions analysées, {imported} importées (cible identifiée pour {identified}), {updated} mises à jour, déjà présentes {skipped}, hors plage {filtered}",
+	obsImportSqlite: "Aucun journal de session JSONL trouvé : ce profil stocke les sessions dans SQLite (sessions.sqlite) ; l'import d'historique ne lit que les journaux JSONL.",
 	obsRange_24h: "24 heures",
 	obsRange_7d: "7 jours",
 	obsRange_30d: "30 jours",

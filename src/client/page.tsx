@@ -330,7 +330,7 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 	const invalidOf = (key: string): boolean => specInvalid(entry?.specs?.[key], stagedValue(draft, entry, key));
 
 	/** Render one field by the spec the host declares for it. */
-	const renderField = (key: string): JSX.Element => {
+	const renderField = (key: string): react.JSX.Element => {
 		const spec = entry?.specs?.[key];
 		const value = stagedValue(draft, entry, key);
 		const translatedHint = t(`hint_${key}`);
