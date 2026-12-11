@@ -5,6 +5,44 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.4] - 2026-12-11
+
+### Changed
+
+- **One `engines.dsh` range replaces the per-release peer caret lists.**
+  The manifest now declares `engines.dsh: >=0.2.0-rc.2 <1.0.0-0`. DSH's
+  compatibility gate evaluates `engines.dsh` first with
+  `includePrerelease: true` and ignores DSH peers when it is present, so this
+  single range admits every 0.x release — `0.3.0-alpha.1` and any later alpha,
+  beta, or rc included — and stops at `1.0.0`. Adding a prerelease caret line for
+  each new DSH minor is no longer required. The DSH peers stay in the manifest as
+  documentation of the seam each package supplies, are marked optional in
+  `peerDependenciesMeta` (the harness provides them at runtime, and pnpm must not
+  install a second copy when the host line differs), and no longer gate loading.
+- **DSH 0.3.0-alpha.1 baseline.** Verified against 0.3.0-alpha.1, so the gate
+  admits it by construction while the wider range covers what comes next.
+- **Development builds move to 0.3.0-alpha.1.** The dev baseline is now
+  `@deepseek-ai/dsh-{agent,credentials,launch-environment,session,web}` at
+  `0.3.0-alpha.1` with `@deepseek-ai/cordis` at `~4.2.0-alpha.4`, matching the
+  peer set those packages declare.
+
+### Fixed
+
+- **The plugin event merges where 0.3.0 declares it.** `SessionEventMap` is now
+  extended through `declare module '@deepseek-ai/dsh-session/types'` — the
+  documented merge point in 0.3.0 — instead of the package root, which stopped
+  merging once the root began re-exporting the interface. The event keeps its
+  name and payload (`web/deepseek-search-llm-request`), so historical import
+  reads old logs unchanged.
+
+### Verified
+
+- **No host API change was needed for 0.3.0-alpha.1.** `ctx.web.registerSearchProvider`,
+  the `WebSearchProvider` seam, `webServer.register({ kind: 'exact' })`,
+  `credentials` `resolve`/`set`, `launchEnvironmentOf`, and `session.append` all
+  keep their 0.2.3 shapes. `tsc --noEmit`, the bundle build, 193 host tests, and
+  the client checks all pass against the new baseline.
+
 ## [2.1.3] - 2026-12-05
 
 ### Changed

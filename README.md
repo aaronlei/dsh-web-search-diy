@@ -67,7 +67,7 @@ For local development, install the checkout as a link:
 dsh plugin --profile web add link:./dsh-web-search-diy
 ```
 
-> The plugin declares the `@deepseek-ai/*` hooks as `peerDependencies`. Run `pnpm install` once in the plugin directory before linking; the harness provides the peers at runtime.
+> The plugin declares the `@deepseek-ai/*` hooks as optional `peerDependencies` — the harness provides them at runtime — and states its runtime requirement once in `engines.dsh`: `>=0.2.0-rc.2 <1.0.0-0`. That range admits every 0.x DSH release, prereleases included, so a new minor does not refuse the plugin; 1.0.0 is where the check stops. Run `pnpm install` once in the plugin directory before linking.
 
 ## Configuration
 

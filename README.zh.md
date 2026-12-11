@@ -67,7 +67,7 @@ bundle patch 会自动完成接线，无需手改 `cordis.patch.yml`：
 dsh plugin --profile web add link:./dsh-web-search-diy
 ```
 
-> 插件把 `@deepseek-ai/*` 钩子声明为 `peerDependencies`。链接安装时先在插件目录运行一次 `pnpm install`；运行时 peer 由 harness 提供。
+> 插件把 `@deepseek-ai/*` 钩子声明为可选的 `peerDependencies`（运行时由 harness 提供），并用一个 `engines.dsh` 范围统一声明运行要求：`>=0.2.0-rc.2 <1.0.0-0`。该范围覆盖全部 0.x DSH 版本（含 alpha / rc 预发布），因此新的中版本不会再拒绝本插件；检查止于 1.0.0。链接安装时先在插件目录运行一次 `pnpm install`。
 
 ## 配置
 

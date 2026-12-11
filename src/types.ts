@@ -111,7 +111,7 @@ export interface SearchOptions {
 	readonly recordRequest?: (request: RecordedSearchRequest) => void;
 }
 
-declare module "@deepseek-ai/dsh-session" {
+declare module "@deepseek-ai/dsh-session/types" {
 	interface SessionEventMap {
 		/** 本插件记录的一次出站模型请求，供会话审计。 */
 		"web/deepseek-search-llm-request": RecordedSearchRequest;
