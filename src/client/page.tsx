@@ -1,28 +1,34 @@
 /**
- * The full configuration page: shape → protocol → vendor selection, a
- * catalog-driven field form, template seeding, test and save.
+ * 搜索设置页：搜索方式卡片 → 协议分段 → 厂商卡片网格 → 基础参数两列网格 →
+ * 凭据与密钥卡 → 高级参数折叠卡，底部吸底操作栏（测试连接 / 放弃 / 保存）与
+ * 富测试结果卡片。
+ *
+ * 字段与值域完全由 Host 下发的 `catalog`（`fields` / `specs` / `defaults` / `templates`）
+ * 驱动；`buildConfigPatch` 仍是保存时的权威校验。
  */
+
 import * as react from "react";
 import type { Protocol, Shape } from "../catalog.ts";
 import type { FieldSpecWire } from "../contract.ts";
 import type { CatalogEntry, Primitive, Snapshot, TargetDraft } from "./types.ts";
-import { CONFIG_URL, TEST_URL } from "./consts.ts";
+import { CONFIG_URL, CREDENTIAL_STATUS_URL, TEST_URL } from "./consts.ts";
 import {
 	ADVANCED,
 	CHAT_VARIANT_FIELDS,
 	CHAT_VARIANT_ONLY,
+	chainOf,
 	CUSTOM_SEARCH_ENGINES,
-	SUGGESTED_TOOL_TYPES,
+	credentialRefsFor,
 	allCredentialRefs,
-	credentialRefsFor
+	SUGGESTED_TOOL_TYPES
 } from "./field-meta.ts";
 import { defaultText, fillFromTemplate, seedFromTemplate, stagedValue, toDraft, wireValue } from "./draft.ts";
 import { PROTOCOLS, protocolLabel, supportLabel, vendorLabel } from "./labels.ts";
 import { ChoiceField, ComboField, SecretField, SelectField, SwitchField, ValueField } from "./fields.tsx";
 import { getJson, postJson } from "./http.ts";
-import { ObsPage } from "./obs/page.tsx";
+import { Icon, VendorBadge } from "./icons.tsx";
 
-/** DOM id prefix for every control the card renders. */
+/** DOM id prefix for every control the page renders. */
 const ID_PREFIX = "plugin-config-web-search-diy-";
 
 /** Target id reduced to a DOM-safe slug. */
@@ -37,6 +43,12 @@ function sameDraft(left: TargetDraft, right: TargetDraft): boolean {
 
 /** The host's credential-reference grammar; the host re-checks it on save. */
 const REF_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
+/** Long-form fields that deserve a full-width row in the two-column form grid. */
+const WIDE_FIELDS = new Set([
+	"baseURL", "searchPrompt", "allowedDomains", "blockedDomains", "excludedDomains",
+	"searchDomainFilter", "assignedSiteList", "searchExtension", "xSearch"
+]);
 
 /** Whether one staged value violates the spec the host projected for its field. */
 function specInvalid(spec: FieldSpecWire | undefined, value: Primitive): boolean {
@@ -65,14 +77,33 @@ function specInvalid(spec: FieldSpecWire | undefined, value: Primitive): boolean
 	}
 }
 
+/** Rich test-connection outcome rendered above the sticky action bar. */
+interface TestOutcome {
+	readonly ok: boolean;
+	readonly warn: boolean;
+	readonly summary: string;
+	readonly preview?: string;
+	readonly targetId: string;
+}
+
+/** ConfigPage props: copy lookup plus optional cross-navigation hooks from the shell. */
+export interface ConfigPageProps {
+	readonly t: (key: string) => string;
+	/** Called after a successful save so the shell can refresh its active-source summary. */
+	readonly onSaved?: () => void;
+	/** Jump to the observability overview from the settings header. */
+	readonly onOpenObs?: () => void;
+}
+
 /** The full configuration page. */
-export function ConfigPage({ t }: { t: (key: string) => string }) {
+export function ConfigPage({ t, onSaved, onOpenObs }: ConfigPageProps) {
 	const [snapshot, setSnapshot] = react.useState<Snapshot | null>(null);
 	const [failed, setFailed] = react.useState<string | null>(null);
 	const [saving, setSaving] = react.useState(false);
 	const [apiKey, setApiKey] = react.useState("");
 	const [testing, setTesting] = react.useState(false);
-	const [testResult, setTestResult] = react.useState<{ text: string; warn: boolean } | null>(null);
+	const [testResult, setTestResult] = react.useState<TestOutcome | null>(null);
+	const [savedNotice, setSavedNotice] = react.useState(false);
 	/** 加载前占位：与 Host 默认 target（DeepSeek 纯工具搜索）一致，GET 返回后以服务端选择为准。 */
 	const [shape, setShape] = react.useState<Shape>("standalone");
 	const [vendor, setVendor] = react.useState("deepseek");
@@ -83,8 +114,12 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 	const [lastTemplate, setLastTemplate] = react.useState<string | null>(null);
 	/** 已保存过配置时，切模板先要求确认，避免静默覆盖。 */
 	const [pendingTemplate, setPendingTemplate] = react.useState<{ id: string; label: string } | null>(null);
-	/** Aborts an in-flight snapshot request when the card unmounts or a reload supersedes it. */
+	/** 凭据探测：引用名 → 是否已配置；`probeNonce` 在保存后递增以重新探测。 */
+	const [probeMap, setProbeMap] = react.useState<Record<string, boolean> | null>(null);
+	const [probeNonce, setProbeNonce] = react.useState(0);
+	/** Aborts an in-flight snapshot request when the page unmounts or a reload supersedes it. */
 	const loadAbort = react.useRef<AbortController | null>(null);
+	const savedTimer = react.useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	/** Load the host snapshot and stage every saved target. */
 	const load = react.useCallback(async () => {
@@ -111,6 +146,8 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 			setLastTemplate(null);
 			setPendingTemplate(null);
 			setFailed(null);
+			setTestResult(null);
+			setProbeNonce((value) => value + 1);
 		} catch {
 			/** An abort is a superseded/unmounted load, not a failure worth showing. */
 			if (controller.signal.aborted) return;
@@ -120,41 +157,95 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 
 	react.useEffect(() => {
 		void load();
-		/** Drop the in-flight request when the card unmounts; its setState would be pointless. */
+		/** Drop the in-flight request when unmounting; its setState would be pointless. */
 		return () => { loadAbort.current?.abort(); };
 	}, [load]);
 
+	react.useEffect(() => () => {
+		if (savedTimer.current !== null) clearTimeout(savedTimer.current);
+	}, []);
+
+	const catalog = snapshot?.catalog ?? [];
+	const currentId = `${vendor}/${protocol}`;
+	const entry = catalog.find((item) => item.id === currentId);
+	const customCredential = vendor === "custom";
+
+	/** Effective credential chain for the current draft: explicit ref name, else the catalog default chain. */
+	const effectiveChain = react.useMemo<readonly string[]>(() => {
+		const raw = draftRawEnv(drafts[currentId]);
+		if (typeof raw === "string" && raw.trim().length > 0) return [raw.trim()];
+		const defaults = entry !== void 0 ? chainOf(entry) : [];
+		if (defaults.length > 0) return defaults;
+		return vendor.length > 0 ? credentialRefsFor(catalog, vendor).slice(0, 1) : [];
+	}, [drafts, currentId, entry, vendor, catalog]);
+	const probeKey = effectiveChain.join(",");
+
+	/** Debounced probe of the effective credential chain via the host (never exposes key values). */
+	react.useEffect(() => {
+		if (probeKey.length === 0) {
+			setProbeMap(null);
+			return;
+		}
+		const refs = probeKey.split(",");
+		const controller = new AbortController();
+		const timer = setTimeout(() => {
+			void postJson<{ configured?: Record<string, boolean> }>(CREDENTIAL_STATUS_URL, { refs })
+				.then((body) => {
+					if (!controller.signal.aborted && body.configured !== undefined) setProbeMap(body.configured);
+				}, () => {
+					/** Older hosts without the probe endpoint fall back to the snapshot's per-vendor state. */
+					if (!controller.signal.aborted) setProbeMap(null);
+				});
+		}, 180);
+		return () => {
+			clearTimeout(timer);
+			controller.abort();
+		};
+	}, [probeKey, probeNonce]);
+
 	if (snapshot === null) {
-		return <p className="dwsd-status">{failed ?? t("loading")}</p>;
+		return (
+			<div className="dwsd-stateBox">
+				{failed !== null ? <p className="dwsd-failed" role="alert">{failed}</p> : <p className="dwsd-status">{t("loading")}</p>}
+				{failed !== null ? <button type="button" className="dwsd-btn" onClick={() => { void load(); }}>{t("obsRetry")}</button> : null}
+			</div>
+		);
 	}
 
-	const catalog = snapshot.catalog;
-	const shapeProtocols = PROTOCOLS.filter((value) => catalog.some((entry) => entry.kind === shape && entry.protocol === value));
-	const vendorEntries = catalog.filter((entry) => entry.kind === shape && entry.protocol === protocol && entry.support !== "unsupported");
+	const shapeProtocols = PROTOCOLS.filter((value) => catalog.some((item) => item.kind === shape && item.protocol === value));
+	const vendorEntries = catalog.filter((item) => item.kind === shape && item.protocol === protocol && item.support !== "unsupported");
 	/** 折叠区只列当前形态下不可用的组合：内置协议与纯工具的原因分开呈现。 */
-	const unsupportedEntries = catalog.filter((entry) => entry.support === "unsupported" && entry.kind === shape);
-	const currentId = `${vendor}/${protocol}`;
+	const unsupportedEntries = catalog.filter((item) => item.support === "unsupported" && item.kind === shape);
 	const currentSlug = slugOf(currentId);
-	const entry = catalog.find((item) => item.id === currentId);
 	const savedDraft = baseline[currentId] ?? {};
 	const draft = drafts[currentId] ?? savedDraft;
 	/** 选择本身也是待保存状态：切换厂商/协议后即使字段没改，也要能保存这次选择。 */
 	const selectionChanged = vendor !== snapshot.selection.vendor || protocol !== snapshot.selection.protocol;
 	const dirty = selectionChanged || !sameDraft(draft, savedDraft) || apiKey.length > 0;
-	/**
-	 * 密钥徽标跟随所选厂商：GET 一次探测每个厂商的默认链；`custom` 的引用名由
-	 * 用户填写，无法预判，改为提示它取决于引用名。
-	 */
-	const customCredential = vendor === "custom";
-	const credentialConfigured = customCredential ? false : snapshot.credentials?.[vendor] ?? snapshot.keyConfigured;
-	const credentialLabel = customCredential
+	const savedSelectionId = `${snapshot.selection.vendor}/${snapshot.selection.protocol}`;
+	const savedSelectionEntry = catalog.find((item) => item.id === savedSelectionId);
+	const savedSelectionLabel = savedSelectionEntry !== void 0
+		? `${vendorLabel(t, savedSelectionEntry.vendor)} · ${protocolLabel(t, savedSelectionEntry.protocol)}`
+		: savedSelectionId;
+
+	const fallbackConfigured = snapshot.credentials?.[vendor] ?? snapshot.keyConfigured;
+	const chainProbed = effectiveChain.length > 0 && probeMap !== null && effectiveChain.every((ref) => ref in probeMap);
+	const credentialConfigured = chainProbed
+		? effectiveChain.some((ref) => probeMap?.[ref] === true)
+		: customCredential ? false : fallbackConfigured;
+	const credentialLabel = effectiveChain.length === 0
 		? t("apiKeyByReference")
-		: credentialConfigured ? t("apiKeySet") : t("apiKeyUnset");
+		: chainProbed || !customCredential
+			? (credentialConfigured ? t("apiKeySet") : t("apiKeyUnset"))
+			: t("apiKeyByReference");
+	const chainText = effectiveChain.length > 0 ? effectiveChain.join(" → ") : t("apiKeyByReference");
 
 	/** Switch shape, landing on that shape's default target when the host declares one. */
 	const chooseShape = (next: Shape): void => {
 		setShape(next);
 		setApiKey("");
+		setTestResult(null);
+		setSavedNotice(false);
 		/** 模板提示只针对当前 target；切换后清空，避免 placeholder 误导。 */
 		setLastTemplate(null);
 		setPendingTemplate(null);
@@ -180,6 +271,8 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 	const chooseProtocol = (next: Protocol): void => {
 		setProtocol(next);
 		setApiKey("");
+		setTestResult(null);
+		setSavedNotice(false);
 		setLastTemplate(null);
 		setPendingTemplate(null);
 		if (catalog.some((item) => item.vendor === vendor && item.protocol === next)) return;
@@ -188,12 +281,38 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 		if (fallback !== void 0) setVendor(fallback.vendor);
 	};
 
+	/** Choose a vendor card under the current shape & protocol. */
+	const chooseVendor = (nextVendor: string): void => {
+		const nextId = `${nextVendor}/${protocol}`;
+		const next = catalog.find((item) => item.id === nextId);
+		setVendor(nextVendor);
+		setApiKey("");
+		setTestResult(null);
+		setSavedNotice(false);
+		setLastTemplate(null);
+		setPendingTemplate(null);
+		setDrafts((current) => current[nextId] !== void 0 ? current : { ...current, [nextId]: seededDraft(next) });
+	};
+
+	/** Switch back to the currently active selection without losing other staged buckets. */
+	const returnToActive = (): void => {
+		setVendor(snapshot.selection.vendor);
+		setProtocol(snapshot.selection.protocol);
+		setShape(snapshot.selection.protocol === "search" ? "standalone" : "in-protocol");
+		setApiKey("");
+		setTestResult(null);
+		setSavedNotice(false);
+		setLastTemplate(null);
+		setPendingTemplate(null);
+	};
+
 	/** Seed a custom target's draft from its first template when nothing is saved yet. */
 	const seededDraft = (next: CatalogEntry | undefined): TargetDraft =>
 		next === void 0 || Object.keys(baseline[next.id] ?? {}).length > 0 ? {} : seedFromTemplate(next);
 
 	/** Stage one field on the current target. */
 	const edit = (key: string, value: Primitive): void => {
+		setSavedNotice(false);
 		/** 切换自定义 Chat 的变体时清掉上一个变体的专属字段，避免保存无用参数。 */
 		if (key === "chatVariant" && entry?.support === "custom" && entry.protocol === "chat-completions") {
 			const allowed = new Set(CHAT_VARIANT_FIELDS[String(value)] ?? []);
@@ -208,10 +327,12 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 		setDrafts((current) => ({ ...current, [currentId]: { ...draft, [key]: value } }));
 	};
 
-	/** Discard staged edits for the current target. */
+	/** Discard staged edits and return to the saved selection. */
 	const discard = (): void => {
 		setDrafts((current) => ({ ...current, [currentId]: savedDraft }));
 		setApiKey("");
+		setTestResult(null);
+		setSavedNotice(false);
 		setLastTemplate(null);
 		setPendingTemplate(null);
 		setVendor(snapshot.selection.vendor);
@@ -227,16 +348,19 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 		return payload;
 	};
 
-	/** Run one minimal search with the staged draft; nothing is persisted. */
+	/** Run one minimal search with the staged draft (and unsaved key if typed); nothing is persisted. */
 	const test = async (): Promise<void> => {
 		setTesting(true);
 		setTestResult(null);
+		setFailed(null);
 		const payload = stagedPayload();
+		if (apiKey.length > 0) payload.apiKey = apiKey;
+		const testedTarget = `${vendor}/${protocol}`;
 		try {
-			const data = await postJson<{ ok?: boolean; sourceCount?: number; sourceQuality?: string; degraded?: boolean; latencyMs?: number; error?: string }>(TEST_URL, payload);
+			const data = await postJson<{ ok?: boolean; sourceCount?: number; sourceQuality?: string; degraded?: boolean; latencyMs?: number; error?: string; contentPreview?: string }>(TEST_URL, payload);
+			const ms = data.latencyMs ?? 0;
 			if (data.ok === true) {
 				const count = data.sourceCount ?? 0;
-				const ms = data.latencyMs ?? 0;
 				/** 0 来源按该组合的预期来源质量分级：设计上不返回、可能未执行、或应检查配置。 */
 				const summary = count > 0
 					? `${t("testOk")} · ${count} ${t("testSources")} · ${ms}ms`
@@ -245,12 +369,29 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 						: data.sourceQuality === "partial"
 							? `${t("testOk")} · ${t("testNoSourcesPartial")} · ${ms}ms`
 							: `${t("testOk")} · ${t("testNoSourcesFull")} · ${ms}ms`;
-				setTestResult({ text: `${summary}${data.degraded === true ? ` · ${t("testDegraded")}` : ""}`, warn: count === 0 && data.sourceQuality !== "none" });
+				const warn = count === 0 && data.sourceQuality !== "none";
+				setTestResult({
+					ok: true,
+					warn,
+					summary: `${summary}${data.degraded === true ? ` · ${t("testDegraded")}` : ""}`,
+					...(typeof data.contentPreview === "string" && data.contentPreview.trim().length > 0 ? { preview: data.contentPreview } : {}),
+					targetId: testedTarget
+				});
 			} else {
-				setTestResult({ text: `${t("testFailed")}${data.error !== void 0 ? `: ${data.error}` : ""}`, warn: true });
+				setTestResult({
+					ok: false,
+					warn: true,
+					summary: `${t("testFailed")}${data.error !== void 0 ? `: ${data.error}` : ""}`,
+					targetId: testedTarget
+				});
 			}
 		} catch (cause) {
-			setTestResult({ text: `${t("testFailed")}: ${cause instanceof Error ? cause.message : String(cause)}`, warn: true });
+			setTestResult({
+				ok: false,
+				warn: true,
+				summary: `${t("testFailed")}: ${cause instanceof Error ? cause.message : String(cause)}`,
+				targetId: testedTarget
+			});
 		} finally {
 			setTesting(false);
 		}
@@ -267,6 +408,13 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 			await postJson(CONFIG_URL, payload);
 			setApiKey("");
 			await load();
+			setSavedNotice(true);
+			if (savedTimer.current !== null) clearTimeout(savedTimer.current);
+			savedTimer.current = setTimeout(() => {
+				setSavedNotice(false);
+				savedTimer.current = null;
+			}, 3000);
+			onSaved?.();
 		} catch (error) {
 			setFailed(error instanceof Error ? error.message : String(error));
 		} finally {
@@ -288,6 +436,8 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 		const next = fillFromTemplate(template, entry?.fields ?? []);
 		setDrafts((current) => ({ ...current, [currentId]: next }));
 		setLastTemplate(template.label);
+		setTestResult(null);
+		setSavedNotice(false);
 	};
 
 	/** 选模板：有已保存配置时先确认，否则直接填充。 */
@@ -312,6 +462,8 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 		setDrafts((current) => ({ ...current, [currentId]: savedDraft }));
 		setLastTemplate(null);
 		setPendingTemplate(null);
+		setTestResult(null);
+		setSavedNotice(false);
 	};
 
 	/** Localized error copy for one spec; only the kinds that can be invalid are listed. */
@@ -396,161 +548,327 @@ export function ConfigPage({ t }: { t: (key: string) => string }) {
 	const fields = (entry?.fields ?? []).filter((key) => key !== "template" && key !== "chatVariant" && (
 		variantFields === void 0 || !CHAT_VARIANT_ONLY.has(key) || variantFields.has(key)
 	));
-	const basic = fields.filter((key) => !ADVANCED.has(key));
+	/** `apiKeyEnv` 与直接写入的 `apiKey` 统一放进「凭据与密钥」卡片，不再散落两处。 */
+	const basic = fields.filter((key) => !ADVANCED.has(key) && key !== "apiKeyEnv");
 	const advanced = fields.filter((key) => ADVANCED.has(key));
+	const advancedConfigured = advanced.filter((key) => draft[key] !== void 0 && draft[key] !== "").length;
 	/** A staged value the host would reject: saving it can only fail, so the button waits. */
 	const hasInvalid = fields.some((key) => invalidOf(key));
 
+	const wrapGridField = (key: string): react.JSX.Element => (
+		<div key={key} className={WIDE_FIELDS.has(key) ? "dwsd-span2" : undefined}>
+			{renderField(key)}
+		</div>
+	);
+
 	return (
 		<div className="dwsd-body">
-			<div className="dwsd-field">
-				<div className="dwsd-head">
-					<span className="dwsd-label">{t("shape")}</span>
+			{currentId !== savedSelectionId ? (
+				<div className="dwsd-contextBanner" role="status">
+					<span className="dwsd-contextBannerIcon"><Icon name="sparkle" size={15} /></span>
+					<p className="dwsd-contextBannerText">
+						{t("browsingOther").replace("{active}", savedSelectionLabel)}
+					</p>
+					<button type="button" className="dwsd-btn dwsd-btnSmall" onClick={returnToActive}>{t("backToActive")}</button>
 				</div>
-				<div className="dwsd-choices" role="radiogroup" aria-label={t("shape")}>
-					{(["in-protocol", "standalone"] as const).map((value) => (
-						<label className="dwsd-choice" key={value}>
-							<input id={`${ID_PREFIX}shape-${value}`} type="radio" name={`${ID_PREFIX}shape`} value={value} checked={shape === value} onChange={() => { chooseShape(value); }} />
-							<span className="dwsd-choiceLabel">{value === "in-protocol" ? t("shapeInProtocol") : t("shapeStandalone")}</span>
-						</label>
-					))}
-				</div>
-				<p className="dwsd-hint">{t("description")}</p>
-			</div>
-			{shapeProtocols.length > 1 ? <div className="dwsd-field">
-				<div className="dwsd-head">
-					<span className="dwsd-label">{t("protocol")}</span>
-				</div>
-				<div className="dwsd-choices" role="radiogroup" aria-label={t("protocol")}>
-					{shapeProtocols.map((value) => (
-						<label className="dwsd-choice" key={value}>
-							<input id={`${ID_PREFIX}protocol-${value}`} type="radio" name={`${ID_PREFIX}protocol`} value={value} checked={protocol === value} onChange={() => { chooseProtocol(value); }} />
-							<span className="dwsd-choiceLabel">{protocolLabel(t, value)}</span>
-						</label>
-					))}
-				</div>
-			</div> : null}
-			<div className="dwsd-field">
-				<div className="dwsd-head">
-					<span className="dwsd-label">{t("vendor")}</span>
-				</div>
-				<div className="dwsd-choices" role="radiogroup" aria-label={t("vendor")}>
-					{vendorEntries.map((item) => (
-						<label className="dwsd-choice" key={item.id}>
-							<input
-								id={`${ID_PREFIX}vendor-${item.vendor}`}
-								type="radio"
-								name={`${ID_PREFIX}vendor`}
-								value={item.vendor}
-								checked={vendor === item.vendor}
-								onChange={() => {
-									const nextId = `${item.vendor}/${protocol}`;
-									const next = catalog.find((entryItem) => entryItem.id === nextId);
-									setVendor(item.vendor);
-									setApiKey("");
-									setLastTemplate(null);
-									setPendingTemplate(null);
-									setDrafts((current) => current[nextId] !== void 0 ? current : { ...current, [nextId]: seededDraft(next) });
-								}}
-							/>
-							<span className="dwsd-choiceLabel">
-								{vendorLabel(t, item.vendor)} · {supportLabel(t, item.support)}
-								{item.support === "degraded" && item.reason.length > 0 ? <span className="dwsd-choiceReason">{item.reason}</span> : null}
-							</span>
-						</label>
-					))}
-				</div>
-			</div>
-			{unsupportedEntries.length > 0 ? (
-				<details className="dwsd-advanced">
-					<summary>{t("unsupportedVendors")} ({unsupportedEntries.length})</summary>
-					{unsupportedEntries.map((item) => (
-						<p className="dwsd-notice" key={item.id}>{vendorLabel(t, item.vendor)} · {protocolLabel(t, item.protocol)} — {item.reason}</p>
-					))}
-				</details>
 			) : null}
-			{entry?.support === "custom" ? <p className="dwsd-notice">{t("customNotice")}</p> : null}
-			{entry?.templates !== void 0 ? (
-				<div className="dwsd-field">
-					<SelectField
-						id={`${ID_PREFIX}${currentSlug}-template`}
-						label={t("fillFromTemplate")}
-						hint={t("templateFillHint")}
-						value=""
-						placeholder={lastTemplate === null ? t("templatePlaceholder") : t("templateUsed").replace("{name}", lastTemplate)}
-						options={entry.templates.map((item) => ({ value: item.id, label: item.label }))}
-						onChange={(next) => { chooseTemplate(next); }}
-					/>
-					{pendingTemplate !== null ? (
-						<div className="dwsd-confirm">
-							<p className="dwsd-failed" role="alert">{t("templateOverwrite").replace("{name}", pendingTemplate.label)}</p>
-							<button type="button" className="dwsd-discard" onClick={confirmTemplate}>{t("templateApply")}</button>
-							<button type="button" className="dwsd-discard" onClick={() => { setPendingTemplate(null); }}>{t("templateCancel")}</button>
+
+			<section className="dwsd-panel">
+				<div className="dwsd-panelHead">
+					<div>
+						<h3 className="dwsd-panelTitle">{t("shape")}</h3>
+						<p className="dwsd-panelDesc">{t("description")}</p>
+					</div>
+				</div>
+				<div className="dwsd-shapeGrid" role="radiogroup" aria-label={t("shape")}>
+					{(["in-protocol", "standalone"] as const).map((value) => {
+						const selected = shape === value;
+						const isActiveShape = (savedSelectionEntry?.kind ?? (snapshot.selection.protocol === "search" ? "standalone" : "in-protocol")) === value;
+						return (
+							<label key={value} className={selected ? "dwsd-shapeCard dwsd-shapeCardOn" : "dwsd-shapeCard"}>
+								<input
+									id={`${ID_PREFIX}shape-${value}`}
+									className="dwsd-radioNative"
+									type="radio"
+									name={`${ID_PREFIX}shape`}
+									value={value}
+									checked={selected}
+									onChange={() => { chooseShape(value); }}
+								/>
+								<span className={selected ? "dwsd-shapeIcon dwsd-shapeIconOn" : "dwsd-shapeIcon"}>
+									<Icon name={value === "in-protocol" ? "sparkle" : "globe"} size={20} />
+								</span>
+								<span className="dwsd-shapeText">
+									<span className="dwsd-shapeTitleRow">
+										<span className="dwsd-shapeTitle">{value === "in-protocol" ? t("shapeInProtocol") : t("shapeStandalone")}</span>
+										{isActiveShape ? <span className="dwsd-tag dwsd-tagBrand">{t("activeBadge")}</span> : null}
+									</span>
+									<span className="dwsd-shapeDesc">{value === "in-protocol" ? t("shapeInProtocolDesc") : t("shapeStandaloneDesc")}</span>
+								</span>
+								<span className={selected ? "dwsd-radioDot dwsd-radioDotOn" : "dwsd-radioDot"} aria-hidden="true" />
+							</label>
+						);
+					})}
+				</div>
+			</section>
+
+			{shapeProtocols.length > 1 ? (
+				<section className="dwsd-panel">
+					<div className="dwsd-panelHead">
+						<div>
+							<h3 className="dwsd-panelTitle">{t("protocol")}</h3>
 						</div>
-					) : null}
-					{snapshot.targets?.[currentId] !== void 0 ? <button type="button" className="dwsd-discard" onClick={resetToSaved}>{t("resetToSaved")}</button> : null}
-				</div>
+					</div>
+					<div className="dwsd-segBar" role="radiogroup" aria-label={t("protocol")}>
+						{shapeProtocols.map((value) => {
+							const selected = protocol === value;
+							return (
+								<label key={value} className={selected ? "dwsd-segItem dwsd-segItemOn" : "dwsd-segItem"}>
+									<input
+										id={`${ID_PREFIX}protocol-${value}`}
+										className="dwsd-radioNative"
+										type="radio"
+										name={`${ID_PREFIX}protocol`}
+										value={value}
+										checked={selected}
+										onChange={() => { chooseProtocol(value); }}
+									/>
+									<span>{protocolLabel(t, value)}</span>
+								</label>
+							);
+						})}
+					</div>
+				</section>
 			) : null}
-			{entry !== void 0 && entry.support !== "unsupported" ? <div>{basic.map(renderField)}</div> : null}
+
+			<section className="dwsd-panel">
+				<div className="dwsd-panelHead">
+					<div>
+						<h3 className="dwsd-panelTitle">{t("vendor")}</h3>
+					</div>
+					{entry !== void 0 && entry.docs.startsWith("https://") ? (
+						<a className="dwsd-docLink" href={entry.docs} target="_blank" rel="noopener noreferrer">
+							{t("docsLink")}
+							<Icon name="arrowRight" size={13} />
+						</a>
+					) : null}
+				</div>
+				<div className="dwsd-vendorGrid" role="radiogroup" aria-label={t("vendor")}>
+					{vendorEntries.map((item) => {
+						const selected = vendor === item.vendor;
+						const isCurrent = item.id === savedSelectionId;
+						const hasSaved = snapshot.targets?.[item.id] !== void 0;
+						return (
+							<label key={item.id} className={selected ? "dwsd-vendorCard dwsd-vendorCardOn" : "dwsd-vendorCard"}>
+								<input
+									id={`${ID_PREFIX}vendor-${item.vendor}`}
+									className="dwsd-radioNative"
+									type="radio"
+									name={`${ID_PREFIX}vendor`}
+									value={item.vendor}
+									checked={selected}
+									onChange={() => { chooseVendor(item.vendor); }}
+								/>
+								<div className="dwsd-vendorTop">
+									<VendorBadge vendor={item.vendor} size={32} />
+									<div className="dwsd-vendorTags">
+										<span className={`dwsd-tag dwsd-tag-${item.support}`}>{supportLabel(t, item.support)}</span>
+										{isCurrent ? <span className="dwsd-tag dwsd-tagBrand">{t("activeBadge")}</span> : null}
+									</div>
+								</div>
+								<div className="dwsd-vendorNameRow">
+									<span className="dwsd-vendorName">{vendorLabel(t, item.vendor)}</span>
+									{hasSaved ? <span className="dwsd-savedDot" title={t("savedTargetBadge")} aria-label={t("savedTargetBadge")} /> : null}
+								</div>
+								{item.support === "degraded" && item.reason.length > 0
+									? <span className="dwsd-vendorReason">{item.reason}</span>
+									: <span className="dwsd-vendorMeta">{item.id}</span>}
+							</label>
+						);
+					})}
+				</div>
+				{unsupportedEntries.length > 0 ? (
+					<details className="dwsd-subDetails">
+						<summary>{t("unsupportedVendors")} ({unsupportedEntries.length})</summary>
+						<div className="dwsd-subDetailsBody">
+							{unsupportedEntries.map((item) => (
+								<p className="dwsd-notice" key={item.id}>{vendorLabel(t, item.vendor)} · {protocolLabel(t, item.protocol)} — {item.reason}</p>
+							))}
+						</div>
+					</details>
+				) : null}
+				{entry?.support === "custom" ? (
+					<div className="dwsd-callout" role="note">
+						<Icon name="alert" size={15} />
+						<span>{t("customNotice")}</span>
+					</div>
+				) : null}
+				{entry?.templates !== void 0 ? (
+					<div className="dwsd-templateBox">
+						<div className="dwsd-templateRow">
+							<div className="dwsd-templateSelect">
+								<SelectField
+									id={`${ID_PREFIX}${currentSlug}-template`}
+									label={t("fillFromTemplate")}
+									hint={t("templateFillHint")}
+									value=""
+									placeholder={lastTemplate === null ? t("templatePlaceholder") : t("templateUsed").replace("{name}", lastTemplate)}
+									options={entry.templates.map((item) => ({ value: item.id, label: item.label }))}
+									onChange={(next) => { chooseTemplate(next); }}
+								/>
+							</div>
+							{snapshot.targets?.[currentId] !== void 0 ? (
+								<button type="button" className="dwsd-btn dwsd-discard dwsd-templateReset" onClick={resetToSaved}>{t("resetToSaved")}</button>
+							) : null}
+						</div>
+						{entry.templates.length > 0 ? (
+							<div className="dwsd-templateChips">
+								{entry.templates.map((item) => (
+									<button
+										key={item.id}
+										type="button"
+										className={lastTemplate === item.label ? "dwsd-chip dwsd-chipOn" : "dwsd-chip"}
+										onClick={() => { chooseTemplate(item.id); }}
+									>
+										{item.label}
+									</button>
+								))}
+							</div>
+						) : null}
+						{pendingTemplate !== null ? (
+							<div className="dwsd-confirmBox" role="alert">
+								<span className="dwsd-confirmText">{t("templateOverwrite").replace("{name}", pendingTemplate.label)}</span>
+								<div className="dwsd-confirmActions">
+									<button type="button" className="dwsd-btn dwsd-btnPrimary dwsd-discard" onClick={confirmTemplate}>{t("templateApply")}</button>
+									<button type="button" className="dwsd-btn dwsd-discard" onClick={() => { setPendingTemplate(null); }}>{t("templateCancel")}</button>
+								</div>
+							</div>
+						) : null}
+					</div>
+				) : null}
+			</section>
+
+			{entry !== void 0 && entry.support !== "unsupported" && basic.length > 0 ? (
+				<section className="dwsd-panel">
+					<div className="dwsd-panelHead">
+						<div>
+							<h3 className="dwsd-panelTitle">{t("basicSection")}</h3>
+							<p className="dwsd-panelDesc">{t("basicSectionDesc")}</p>
+						</div>
+					</div>
+					<div className="dwsd-formGrid">
+						{basic.map(wrapGridField)}
+					</div>
+				</section>
+			) : null}
+
+			<section className="dwsd-panel">
+				<div className="dwsd-panelHead">
+					<div className="dwsd-titleWithIcon">
+						<span className="dwsd-panelIcon"><Icon name="key" size={16} /></span>
+						<div>
+							<h3 className="dwsd-panelTitle">{t("credentialSection")}</h3>
+							<p className="dwsd-panelDesc">{t("credentialSectionDesc")}</p>
+						</div>
+					</div>
+				</div>
+				<div className="dwsd-credGrid">
+					{fields.includes("apiKeyEnv") ? renderField("apiKeyEnv") : null}
+					<SecretField
+						id={`${ID_PREFIX}api-key`}
+						label={t("apiKey")}
+						hint={t("apiKeyHint")}
+						text={apiKey}
+						configured={credentialConfigured}
+						stateLabel={credentialLabel}
+						toggleLabel={t("toggleKeyVisibility")}
+						disabled={entry?.support === "unsupported"}
+						onEdit={(next) => { setApiKey(next); setSavedNotice(false); }}
+					/>
+				</div>
+				<div className="dwsd-refChainRow">
+					<span className="dwsd-refChainLabel">{t("refChainLabel")}:</span>
+					<code className="dwsd-refChainValue">{chainText}</code>
+					{apiKey.length > 0 ? <span className="dwsd-tag dwsd-tagWarn">{t("testUsesNewKey")}</span> : null}
+				</div>
+			</section>
+
 			{entry !== void 0 && entry.support !== "unsupported" && advanced.length > 0 ? (
-				<details className="dwsd-advanced">
-					<summary>{t("advanced")}</summary>
-					{advanced.map(renderField)}
+				<details className="dwsd-panel dwsd-advanced">
+					<summary className="dwsd-advancedSummary">
+						<span className="dwsd-advancedChevron"><Icon name="chevronRight" size={16} /></span>
+						<span className="dwsd-advancedTitleWrap">
+							<span className="dwsd-panelTitle">{t("advanced")}</span>
+							<span className="dwsd-panelDesc">{t("advancedDesc")}</span>
+						</span>
+						<span className="dwsd-advancedBadges">
+							{advancedConfigured > 0 ? (
+								<span className="dwsd-tag dwsd-tagBrand">{t("advancedConfigured").replace("{count}", String(advancedConfigured))}</span>
+							) : null}
+							<span className="dwsd-tag">{t("advancedCount").replace("{count}", String(advanced.length))}</span>
+						</span>
+					</summary>
+					<div className="dwsd-advancedBody">
+						<div className="dwsd-formGrid">
+							{advanced.map(wrapGridField)}
+						</div>
+					</div>
 				</details>
 			) : null}
-			<SecretField
-				id={`${ID_PREFIX}api-key`}
-				label={t("apiKey")}
-				hint={t("apiKeyHint")}
-				text={apiKey}
-				configured={credentialConfigured}
-				stateLabel={credentialLabel}
-				disabled={entry?.support === "unsupported"}
-				onEdit={setApiKey}
-			/>
-			<div className="dwsd-footer">
-				{dirty ? <span className="dwsd-badgeMuted">{t("unsaved")}</span> : null}
-				{testResult !== null ? <p className={testResult.warn ? "dwsd-failed" : "dwsd-hint"} role="status">{testResult.text}</p> : null}
-				<button type="button" className="dwsd-discard" disabled={testing || entry?.support === "unsupported"} onClick={() => { void test(); }}>{t(testing ? "testing" : "test")}</button>
-				{failed !== null ? <p className="dwsd-failed" role="status">{failed}</p> : null}
-				<button type="button" className="dwsd-discard" disabled={!dirty || saving} onClick={discard}>{t("discard")}</button>
-				<button type="button" className="dwsd-save" disabled={!dirty || saving || hasInvalid || entry?.support === "unsupported"} onClick={() => { void save(); }}>{t(saving ? "saving" : "save")}</button>
+
+			<div className="dwsd-bottomDock">
+				{testResult !== null ? (
+					<div className={`dwsd-testCard ${testResult.ok && !testResult.warn ? "dwsd-testOk" : "dwsd-testWarn"}`} role="status">
+						<div className="dwsd-testHead">
+							<span className="dwsd-testIcon"><Icon name={testResult.ok && !testResult.warn ? "check" : "alert"} size={16} /></span>
+							<span className="dwsd-testSummary">{testResult.summary}</span>
+							<code className="dwsd-testTarget">{testResult.targetId}</code>
+						</div>
+						{testResult.preview !== void 0 ? (
+							<pre className="dwsd-testPreview">{testResult.preview}</pre>
+						) : null}
+					</div>
+				) : null}
+				{failed !== null ? <p className="dwsd-failed" role="alert">{failed}</p> : null}
+				<div className="dwsd-actionBar">
+					<div className="dwsd-actionStatus">
+						{dirty
+							? <span className="dwsd-dirtyPill"><span className="dwsd-dirtyDot" aria-hidden="true" />{t("unsaved")}</span>
+							: <span className="dwsd-cleanPill"><Icon name="check" size={13} />{savedNotice ? t("saveSuccess") : t("allSaved")}</span>}
+						{hasInvalid ? <span className="dwsd-invalidInline">{t("fixInvalidBeforeSave")}</span> : null}
+					</div>
+					<div className="dwsd-actionButtons">
+						<button
+							type="button"
+							className="dwsd-btn dwsd-discard"
+							disabled={testing || entry?.support === "unsupported" || hasInvalid}
+							title={apiKey.length > 0 ? t("testUsesNewKey") : undefined}
+							onClick={() => { void test(); }}
+						>
+							<Icon name="search" size={14} />
+							{t(testing ? "testing" : "test")}
+						</button>
+						{onOpenObs !== void 0 ? (
+							<button type="button" className="dwsd-btn dwsd-btnGhost" onClick={onOpenObs}>{t("openObsShortcut")}</button>
+						) : null}
+						<button type="button" className="dwsd-btn dwsd-discard" disabled={!dirty || saving} onClick={discard}>{t("discard")}</button>
+						<button
+							type="button"
+							className="dwsd-btn dwsd-btnPrimary dwsd-save"
+							disabled={!dirty || saving || hasInvalid || entry?.support === "unsupported"}
+							onClick={() => { void save(); }}
+						>
+							<Icon name="check" size={14} />
+							{t(saving ? "saving" : "save")}
+						</button>
+					</div>
+				</div>
 			</div>
 		</div>
 	);
 }
 
-/** 一级 tab：配置与观测；观测页只在切到时挂载，避免打开配置页就读观测库。 */
-export function PluginPage({ t }: { t: (key: string) => string }) {
-	const [tab, setTab] = react.useState<"config" | "observability">("config");
-	const tabs = ["config", "observability"] as const;
-	return (
-		<div className="dwsd-page">
-			<div
-				className="dwsd-tabs"
-				role="tablist"
-				aria-label={t("tabNav")}
-				onKeyDown={(event) => {
-					if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-					const index = tabs.indexOf(tab);
-					const step = event.key === "ArrowRight" ? 1 : tabs.length - 1;
-					setTab(tabs[(index + step) % tabs.length]);
-				}}
-			>
-				{tabs.map((value) => (
-					<button
-						key={value}
-						type="button"
-						role="tab"
-						aria-selected={tab === value}
-						className={tab === value ? "dwsd-tab dwsd-tabOn" : "dwsd-tab"}
-						onClick={() => { setTab(value); }}
-					>
-						{value === "config" ? t("tabConfig") : t("tabObservability")}
-					</button>
-				))}
-			</div>
-			{tab === "config" ? <ConfigPage t={t} /> : <ObsPage t={t} />}
-		</div>
-	);
+/** Draft's raw `apiKeyEnv` value (undefined when untouched). */
+function draftRawEnv(bucket: TargetDraft | undefined): Primitive | undefined {
+	return bucket?.apiKeyEnv;
 }

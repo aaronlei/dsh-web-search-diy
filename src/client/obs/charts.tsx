@@ -12,7 +12,7 @@ import { durationOf, percentOf, timeOf } from "./format.ts";
 
 /** 初始画布宽度；挂载后按容器实测宽度重算，避免固定画布在宽屏下只占左侧一段。 */
 const INITIAL_WIDTH = 640;
-const HEIGHT = 160;
+const HEIGHT = 184;
 const PAD_X = 30;
 const PAD_Y = 16;
 
@@ -80,12 +80,17 @@ export function TrendChart({ t, buckets }: { t: (key: string) => string; buckets
 	const canvasWidth = Math.max(320, width);
 	if (!hasData) {
 		return (
-			<div className="dwsd-obs-chart dwsd-obs-chartEmpty" ref={chartRef}>
-				<svg viewBox={`0 0 ${canvasWidth} ${HEIGHT}`} role="img" aria-label={t("obsNoData")} >
-					<line x1={PAD_X} y1={HEIGHT - PAD_Y} x2={canvasWidth - PAD_X} y2={HEIGHT - PAD_Y} className="dwsd-obs-chartAxis" />
-				</svg>
-				<p className="dwsd-obs-hint">{t("obsNoData")}</p>
-			</div>
+			<section className="dwsd-obs-panelCard">
+				<div className="dwsd-obs-panelHead">
+					<h3 className="dwsd-obs-sectionTitle">{t("obsTrend")}</h3>
+				</div>
+				<div className="dwsd-obs-chart dwsd-obs-chartEmpty" ref={chartRef}>
+					<svg viewBox={`0 0 ${canvasWidth} ${HEIGHT}`} role="img" aria-label={t("obsNoData")} >
+						<line x1={PAD_X} y1={HEIGHT - PAD_Y} x2={canvasWidth - PAD_X} y2={HEIGHT - PAD_Y} className="dwsd-obs-chartAxis" />
+					</svg>
+					<p className="dwsd-obs-hint">{t("obsNoData")}</p>
+				</div>
+			</section>
 		);
 	}
 	const step = buckets.length > 1 ? (canvasWidth - PAD_X * 2) / (buckets.length - 1) : 0;
@@ -107,8 +112,8 @@ export function TrendChart({ t, buckets }: { t: (key: string) => string; buckets
 		.replace("{buckets}", String(buckets.length));
 	const activeBucket = active !== null ? buckets[active] : void 0;
 	return (
-		<section className="dwsd-obs-section">
-			<div className="dwsd-obs-sectionHead">
+		<section className="dwsd-obs-panelCard">
+			<div className="dwsd-obs-panelHead">
 				<h3 className="dwsd-obs-sectionTitle">{t("obsTrend")}</h3>
 				<span className="dwsd-obs-legend">
 					<span className="dwsd-obs-legendItem"><span className="dwsd-obs-legendLine dwsd-obs-legendSuccess" aria-hidden="true" />{t("obsTrendSuccess")}</span>
@@ -118,6 +123,12 @@ export function TrendChart({ t, buckets }: { t: (key: string) => string; buckets
 			</div>
 			<div className="dwsd-obs-chart" ref={chartRef}>
 				<svg viewBox={`0 0 ${canvasWidth} ${HEIGHT}`} role="img" aria-label={ariaLabel} >
+					<defs>
+						<linearGradient id="dwsdTrendAreaGrad" x1="0" y1="0" x2="0" y2="1">
+							<stop offset="0%" stopColor="#5279f4" stopOpacity="0.2" />
+							<stop offset="100%" stopColor="#5279f4" stopOpacity="0.01" />
+						</linearGradient>
+					</defs>
 					<line x1={PAD_X} y1={PAD_Y} x2={canvasWidth - PAD_X} y2={PAD_Y} className="dwsd-obs-chartGrid" />
 					<line x1={PAD_X} y1={(HEIGHT - PAD_Y + PAD_Y) / 2} x2={canvasWidth - PAD_X} y2={(HEIGHT - PAD_Y + PAD_Y) / 2} className="dwsd-obs-chartGrid" />
 					<line x1={PAD_X} y1={HEIGHT - PAD_Y} x2={canvasWidth - PAD_X} y2={HEIGHT - PAD_Y} className="dwsd-obs-chartAxis" />
@@ -133,7 +144,7 @@ export function TrendChart({ t, buckets }: { t: (key: string) => string; buckets
 							/>
 						)
 						: null)}
-					<path d={areaPath(successValues, xAt, yOfRatio)} className="dwsd-obs-chartArea" />
+					<path d={areaPath(successValues, xAt, yOfRatio)} className="dwsd-obs-chartArea" style={{ fill: "url(#dwsdTrendAreaGrad)" }} />
 					<path d={linePath(successValues, xAt, yOfRatio)} className="dwsd-obs-chartSuccess" />
 					<path d={linePath(p95Values, xAt, yOfP95)} className="dwsd-obs-chartP95" />
 					{buckets.map((bucket, index) => bucket.count > 0 && bucket.successRate !== null

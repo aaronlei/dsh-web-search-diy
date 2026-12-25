@@ -90,6 +90,26 @@ describe("catalog matrix", () => {
 		assert.equal(USER_AGENT, `dsh-web-search-diy/${pkg.version}`);
 	});
 
+	it("lists every standalone-search vendor in the package and locale meta descriptions", () => {
+		const standaloneVendors = [...new Set(OFFICIAL_TARGET_IDS.map((id) => CATALOG[id]).filter((c) => c.protocol === "search").map((c) => c.vendor))];
+		assert.deepEqual([...standaloneVendors].sort(), ["deepseek", "kimi", "minimax", "zhipu"]);
+		const names = {
+			deepseek: { zh: "DeepSeek", other: "DeepSeek" },
+			kimi: { zh: "Kimi", other: "Kimi" },
+			zhipu: { zh: "智谱", other: "Zhipu" },
+			minimax: { zh: "MiniMax", other: "MiniMax" }
+		};
+		for (const vendor of standaloneVendors) {
+			assert.ok(vendor in names, `add ${vendor} to the meta description name map`);
+			assert.ok(pkg.description.includes(names[vendor].other), `package.json description misses ${vendor}`);
+			for (const lang of ["zh", "en", "ja", "es", "fr", "de", "ru", "pt"]) {
+				const locale = JSON.parse(readFileSync(new URL(`../locale/${lang}.json`, import.meta.url), "utf8"));
+				const expected = names[vendor][lang === "zh" ? "zh" : "other"];
+				assert.ok(locale.meta.description.includes(expected), `locale/${lang}.json meta.description misses ${expected}`);
+			}
+		}
+	});
+
 	it("defaults the in-protocol shape to DeepSeek's full built-in target", () => {
 		assert.equal(SHAPE_DEFAULT_TARGETS["in-protocol"], "deepseek/anthropic-messages");
 		assert.equal(CATALOG["deepseek/anthropic-messages"].protocol, "anthropic-messages");

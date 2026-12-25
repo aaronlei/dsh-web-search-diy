@@ -62,6 +62,7 @@ function fakeResponse() {
 function registerHandlers(resolvedNames = null) {
 	let configHandler;
 	let testHandler;
+	let credentialStatusHandler;
 	const credentials = {
 		resolve: async (ref) => resolvedNames === null || resolvedNames.includes(ref) ? { value: "sk-test" } : void 0,
 		set: async () => {}
@@ -74,6 +75,7 @@ function registerHandlers(resolvedNames = null) {
 				webServer: { register(entry) {
 					if (entry.path.endsWith("/config")) configHandler = entry.handler;
 					if (entry.path.endsWith("/test")) testHandler = entry.handler;
+					if (entry.path.endsWith("/credential-status")) credentialStatusHandler = entry.handler;
 					return () => {};
 				} },
 				effect(fn) { fn(); }
@@ -86,7 +88,8 @@ function registerHandlers(resolvedNames = null) {
 	apply(ctx);
 	if (configHandler === void 0) throw new Error("config handler was not registered");
 	if (testHandler === void 0) throw new Error("test handler was not registered");
-	return { configHandler, testHandler };
+	if (credentialStatusHandler === void 0) throw new Error("credential-status handler was not registered");
+	return { configHandler, testHandler, credentialStatusHandler };
 }
 
 /** The config handler alone, for the existing cases. */
@@ -296,6 +299,70 @@ describe("POST /api/web-search-diy/test", () => {
 		assert.equal(status, 413);
 		assert.match(body.error, /过大/u);
 	});
+
+	it("uses a staged unsaved apiKey for the dry run without persisting it", async () => {
+		const handlers = registerHandlers([]);
+		const run = async (extra) => {
+			const response = fakeResponse();
+			await handlers.testHandler(fakeRequest("POST", {
+				vendor: "zhipu", protocol: "search", baseURL: "http://127.0.0.1:1", ...extra
+			}), response);
+			return JSON.parse(response.payload);
+		};
+		const withoutKey = await run({});
+		assert.equal(withoutKey.ok, false);
+		assert.match(withoutKey.error, /no API key/u, "without any key the dry run stops at credential resolution");
+		const withStagedKey = await run({ apiKey: "sk-staged-unsaved" });
+		assert.equal(withStagedKey.ok, false);
+		assert.doesNotMatch(withStagedKey.error, /no API key/u, "the staged key is used so the dry run reaches transport");
+		const saved = await post({ vendor: "zhipu", protocol: "search" });
+		assert.equal(saved.status, 200, "the dry-run key never wrote a broken config");
+	});
+
+	it("does not persist the staged apiKey to credentials on a dry run", async () => {
+		const writes = [];
+		let testHandler;
+		const ctx = {
+			get: (name) => name === "credentials" ? {
+				resolve: async () => void 0,
+				set: async (ref, value) => { writes.push([ref, value]); }
+			} : void 0,
+			inject(names, callback) {
+				const child = {
+					webServer: { register(entry) { if (entry.path.endsWith("/test")) testHandler = entry.handler; return () => {}; } },
+					effect(fn) { fn(); }
+				};
+				if (names.includes("webServer")) callback(child);
+			},
+			web: { registerSearchProvider() {} },
+			effect(fn) { fn(); }
+		};
+		apply(ctx);
+		const response = fakeResponse();
+		await testHandler(fakeRequest("POST", { vendor: "zhipu", protocol: "search", baseURL: "http://127.0.0.1:1", apiKey: "sk-never-stored" }), response);
+		assert.deepEqual(writes, [], "dry-run apiKey is never written through credentials.set");
+	});
+});
+
+describe("POST /api/web-search-diy/credential-status", () => {
+	it("reports each valid reference individually and ignores malformed names", async () => {
+		const { credentialStatusHandler } = registerHandlers(["REF_OK"]);
+		const response = fakeResponse();
+		await credentialStatusHandler(fakeRequest("POST", { refs: ["REF_OK", "REF_MISSING", "REF_OK", "bad-name", "", 42] }), response);
+		assert.equal(response.status, 200);
+		assert.deepEqual(JSON.parse(response.payload), { configured: { REF_OK: true, REF_MISSING: false } });
+	});
+
+	it("rejects non-POST methods and caps the batch size", async () => {
+		const { credentialStatusHandler } = registerHandlers([]);
+		const getResponse = fakeResponse();
+		await credentialStatusHandler(fakeRequest("GET", {}), getResponse);
+		assert.equal(getResponse.status, 405);
+		const refs = Array.from({ length: 50 }, (_, index) => `REF_${index}`);
+		const postResponse = fakeResponse();
+		await credentialStatusHandler(fakeRequest("POST", { refs }), postResponse);
+		assert.equal(Object.keys(JSON.parse(postResponse.payload).configured).length, 32);
+	});
 });
 
 describe("plugin lifecycle", () => {
@@ -325,6 +392,7 @@ describe("plugin lifecycle", () => {
 		assert.deepEqual(routes, [
 			"/api/web-search-diy/config",
 			"/api/web-search-diy/test",
+			"/api/web-search-diy/credential-status",
 			"/api/web-search-diy/observability/summary",
 			"/api/web-search-diy/observability/storage",
 			"/api/web-search-diy/observability/export",

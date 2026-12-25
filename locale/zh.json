@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "网页搜索 (dsh-web-search-diy)",
-    "description": "按厂商与协议为内置 web_search 工具提供后端：Chat Completions / Responses / Anthropic Messages 三种协议内置搜索，以及 DeepSeek、Kimi、智谱的独立搜索接口；返回结构化引用来源。"
+    "description": "按厂商与协议为内置 web_search 工具提供后端：Chat Completions / Responses / Anthropic Messages 三种协议内置搜索，以及 DeepSeek、Kimi、智谱、MiniMax 的独立搜索接口；返回结构化引用来源。"
   }
 }

@@ -1,52 +1,84 @@
 /**
- * dsh-web-search-diy — client 配置卡片入口（2.0：搜索形态 → 协议 → 厂商）。
+ * dsh-web-search-diy — Client 入口。
  *
- * 注册到侧栏「插件」页本插件卡片的 `plugins.bundle.config` 槽位；点击已安装插件列表
- * 中的本插件卡片即直接进入配置页。DSH 0.2.3 起该槽位只渲染 `page` 视图（带保存控件的
- * 整页表单），卡片一句话简介由 `locale/*.json` 的 `meta.description` 提供。
+ * 注册三处 UI：
+ *   1. `sidebar.panellist`（id `dsh-web-search-diy`）：主界面左侧栏入口，点击直接打开本插件面板；
+ *   2. `main`（key `dsh-web-search-diy`）：整页工作台（搜索设置 / 观测概览 / 搜索记录 / 数据管理），
+ *      不再挤在插件详情页狭窄的表单列里；
+ *   3. `plugins.bundle.config`（key `dsh-web-search-diy`）：插件详情页「设置」里的入口卡片，
+ *      提供「打开设置」「打开观测」一键跳转；宿主缺少 `layout.selectPanel` 时回退为内嵌完整工作台。
  *
- * 2.0 起 Client 不再硬编码厂商默认值：`GET /api/web-search-diy/config` 下发完整
- * catalog，`page.tsx` 只负责三层选择、按 `fields` 渲染表单、把草稿按
- * `{ vendor, protocol, ...fields }` 提交。字段值域是显示层副本，Host 的
- * `buildConfigPatch` 才是权威校验。
- *
- * 模块划分：`consts`（id/端点）、`types`（草稿与字段 props）、`field-meta`（字段元数据）、
- * `draft`（草稿读写）、`fields.tsx`（控件）、`page.tsx`（整页表单）、`styles`、`locale`。
- * 它们由 tsdown 内联成单个 `lib/client.js`，loader id 仍是包名。
+ * 所有槽位与样式副作用都在 `apply()` 内通过 `ctx.effect` 注册；模块体只声明常量与函数。
  *
  * @module dsh-web-search-diy/client
  */
-import { ID, NS } from "./consts.ts";
-import type { PluginContext } from "./types.ts";
-import { PluginPage } from "./page.tsx";
+
+import { ID, NS, SIDEBAR_ORDER } from "./consts.ts";
+import type { PluginContext, SlotProps, WorkspaceView } from "./types.ts";
+import { CardPage, WorkspacePage } from "./workspace.tsx";
+import { PanelIcon } from "./icons.tsx";
 import { injectStyles } from "./styles.ts";
 import { ALL_LOCALES } from "./locale.ts";
+import { requestWorkspaceView } from "./navigation.ts";
 
 /** Service dependencies: the slot registry and the locale service. */
 const inject = ["slots", "locale"];
 
-//#region plugin
 /**
- * Register the bundle's configuration entry on the Plugins page.
+ * Apply the client half: styles, dictionaries and the three slot registrations.
  *
- * `plugins.bundle.config` is keyed by the package name (`dsh-web-search-diy`),
- * so clicking this bundle's card in the installed-plugin list opens the form
- * directly. `locale: NS` is what hands the component its `t`, so the page follows
- * Settings → Language.
+ * `layout` is intentionally not listed in `inject`: when present it powers the
+ * one-click jump from the Plugins-page card; when absent the card falls back to
+ * rendering the full workspace inline, so older compositions still work.
  */
 function apply(ctx: PluginContext): void {
 	ctx.effect(() => {
 		injectStyles();
 	}, `${ID}: page stylesheet`);
 	ctx.effect(() => ctx.locale.register(NS, ALL_LOCALES), `${ID}: dictionaries`);
+	const t = ctx.locale.bind(NS);
+
+	const openPanel = (view: WorkspaceView): boolean => {
+		const layout = ctx.layout;
+		if (layout === undefined || typeof layout.selectPanel !== "function") return false;
+		requestWorkspaceView(view);
+		try {
+			layout.selectPanel(ID);
+			return true;
+		} catch {
+			return false;
+		}
+	};
+
+	ctx.effect(() => {
+		ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
+			name: "sidebar.panellist",
+			id: ID,
+			order: SIDEBAR_ORDER,
+			locale: NS,
+			label: () => t("sidebarTitle")
+		}, (props: SlotProps) => <PanelIcon size={props.size ?? 16} active={props.active} />));
+	}, `${ID}: sidebar.panellist registration`);
+
+	ctx.effect(() => {
+		ctx.slots.inject("main", () => ctx.slots.register({
+			name: "main",
+			key: ID,
+			locale: NS
+		}, (props: SlotProps) => <WorkspacePage t={props.t} />));
+	}, `${ID}: main registration`);
+
 	ctx.effect(() => {
 		ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({
 			name: "plugins.bundle.config",
 			key: ID,
 			locale: NS
-		}, (props) => <PluginPage t={props.t} />));
+		}, (props: SlotProps) => (
+			props.view === "summary"
+				? props.t("cardSummary")
+				: <CardPage t={props.t} openPanel={openPanel} />
+		)));
 	}, `${ID}: plugins.bundle.config registration`);
 }
-//#endregion
 
 export { ID, apply, inject };

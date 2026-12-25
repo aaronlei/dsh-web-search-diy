@@ -6,7 +6,7 @@
  *
  * @module dsh-web-search-diy/endpoint
  */
-import { credentialRef } from "@deepseek-ai/dsh-credentials";
+import { credentialRef, isCredentialRefName } from "@deepseek-ai/dsh-credentials";
 import type { Context } from "@deepseek-ai/cordis";
 import { ALL_TARGETS, capabilityOf, DEFAULT_TARGET, SHAPE_DEFAULT_TARGETS, VENDORS, type Capability, type TargetId } from "./catalog.ts";
 import type { CatalogSnapshotEntry, ConfigSnapshot } from "./contract.ts";
@@ -347,7 +347,10 @@ export function registerConfigEndpoint(ctx: Context, webServer: WebServerLike, o
 			const { capability, merged } = draft;
 			/** 草稿未显式设置时给 60 秒：测试连接的预算不应被 25 秒的搜索超时打断。 */
 			if (merged.requestTimeoutMs === void 0) merged.requestTimeoutMs = 60_000;
-			const options = resolveOptions(ctx, { version: CONFIG_VERSION, targets: { [capability.id]: merged } }, capability.id as TargetId);
+			const resolved = resolveOptions(ctx, { version: CONFIG_VERSION, targets: { [capability.id]: merged } }, capability.id as TargetId);
+			/** 允许用刚填入、尚未保存的 API Key 做一次干跑：只覆盖本次解析结果，不写凭据面也不写配置。 */
+			const stagedKey = typeof record.apiKey === "string" && record.apiKey.length > 0 ? record.apiKey : void 0;
+			const options = stagedKey !== void 0 ? { ...resolved, resolveApiKey: async () => stagedKey } : resolved;
 			const started = Date.now();
 			try {
 				const result = await new DiySearchProvider(() => options, {
@@ -372,8 +375,26 @@ export function registerConfigEndpoint(ctx: Context, webServer: WebServerLike, o
 			}
 		}
 	});
+	/**
+	 * 按引用名逐个探测凭据是否可解析：配置页在用户编辑 `apiKeyEnv` 草稿时也能给出
+	 * 准确徽标，而不是只反映厂商默认链。只返回布尔值，绝不返回密钥内容。
+	 */
+	const disposeCredentialStatus = webServer.register({
+		kind: "exact",
+		path: "/api/web-search-diy/credential-status",
+		handler: async (req, res) => {
+			if (req.method !== "POST") return sendJson(res, 405, { error: "仅支持 POST" });
+			const record = await readJsonObjectBody(req, res);
+			if (record === void 0) return;
+			const raw = Array.isArray(record.refs) ? record.refs : [];
+			const refs = [...new Set(raw.filter((item): item is string => typeof item === "string" && isCredentialRefName(item)))].slice(0, 32);
+			const entries = await Promise.all(refs.map(async (ref) => [ref, await hasCredential(ctx, [ref])] as const));
+			return sendJson(res, 200, { configured: Object.fromEntries(entries) });
+		}
+	});
 	return () => {
 		/** 后注册先释放。 */
+		disposeCredentialStatus();
 		disposeTest();
 		disposeConfig();
 	};

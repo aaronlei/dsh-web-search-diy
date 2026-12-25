@@ -1,7 +1,8 @@
 /**
- * 观测页容器：概览 / 记录两个二级视图、时间与 target 筛选、刷新、导出与数据管理。
+ * 观测容器：持有跨视图共享的时间/target/错误码筛选、汇总与存储快照、导入与清空任务，
+ * 并按外层工作台的 section 渲染「观测概览 / 搜索记录 / 数据管理」。
  *
- * 一级 tab（配置 / 观测）在 `client/page.tsx`；本文件只负责观测内部的信息架构。
+ * `section` 由外层工作台导航控制；未传 `section` 时退化为内部自管视图，便于独立复用。
  *
  * @module dsh-web-search-diy/client/obs/page
  */
@@ -9,19 +10,30 @@ import * as react from "react";
 import type { Filters, StorageStats, SummaryResponse, TimeRange } from "./types.ts";
 import { clearObservations, exportUrl, fetchImportStatus, fetchStorage, fetchSummary, startImport, type ImportResult } from "./api.ts";
 import { RangePicker } from "./calendar.tsx";
-import { bytesOf, numberOf, timeOf } from "./format.ts";
 import { DEFAULT_RANGE } from "./range.ts";
+import { targetLabelOf } from "./format.ts";
 import { Overview } from "./overview.tsx";
 import { Records } from "./records.tsx";
+import { DataManagement } from "./data.tsx";
+import { ErrorBanner } from "./shared.tsx";
+import { Icon } from "../icons.tsx";
 
-/** 二级视图。 */
-type ViewKey = "overview" | "records";
+/** 观测内部三个视图。 */
+export type ObsSection = "overview" | "records" | "data";
 
-/** The observability page. */
-export function ObsPage({ t }: { t: (key: string) => string }) {
-	const [view, setView] = react.useState<ViewKey>("overview");
+/** ObsPage props. */
+export interface ObsPageProps {
+	readonly t: (key: string) => string;
+	readonly section?: ObsSection;
+	readonly onSectionChange?: (section: ObsSection) => void;
+}
+
+/** The observability page container. */
+export function ObsPage({ t, section, onSectionChange }: ObsPageProps) {
+	const [innerSection, setInnerSection] = react.useState<ObsSection>("overview");
+	const activeSection = section ?? innerSection;
 	const [range, setRange] = react.useState<TimeRange>(DEFAULT_RANGE);
-	/** 导入范围与查询范围互相独立：共用同一个选择器，但各自持有自己的值。 */
+	/** 导入范围与查询范围互相独立：各自持有自己的值。 */
 	const [importRange, setImportRange] = react.useState<TimeRange>(DEFAULT_RANGE);
 	const [target, setTarget] = react.useState("");
 	const [errorCode, setErrorCode] = react.useState("");
@@ -41,7 +53,7 @@ export function ObsPage({ t }: { t: (key: string) => string }) {
 
 	const filters = react.useMemo<Filters>(() => ({ range, target, includeTests, errorCode }), [range, target, includeTests, errorCode]);
 
-	/** Load the summary and the recent list for the active filters. */
+	/** Load the summary and storage stats for the active filters. */
 	const load = react.useCallback(async (signal: AbortSignal): Promise<void> => {
 		setLoading(true);
 		setError(null);
@@ -68,6 +80,12 @@ export function ObsPage({ t }: { t: (key: string) => string }) {
 	/** Reload from the toolbar or the error banner. */
 	const refresh = (): void => {
 		setRefreshToken((current) => current + 1);
+	};
+
+	/** Switch inner section locally and notify the outer workspace so its nav highlight follows. */
+	const changeSection = (next: ObsSection): void => {
+		setInnerSection(next);
+		onSectionChange?.(next);
 	};
 
 	/** Clear the target filter from the overview or the records page. */
@@ -133,42 +151,58 @@ export function ObsPage({ t }: { t: (key: string) => string }) {
 	const filtered = target.length > 0 || errorCode.length > 0;
 	return (
 		<div className="dwsd-obs">
-			<div className="dwsd-obs-toolbar">
-				<div className="dwsd-obs-segmented" role="tablist" aria-label={t("tabObservability")}>
-					{(["overview", "records"] as const).map((value) => (
-						<button
-							key={value}
-							type="button"
-							role="tab"
-							aria-selected={view === value}
-							className={view === value ? "dwsd-obs-segment dwsd-obs-segmentOn" : "dwsd-obs-segment"}
-							onClick={() => { setView(value); }}
-						>
-							{value === "overview" ? t("obsOverview") : t("obsRecords")}
-						</button>
-					))}
-				</div>
-				<div className="dwsd-obs-toolbarRight">
-					<RangePicker label={t("obsRange")} value={range} onChange={setRange} t={t} />
-					<label className="dwsd-obs-filter">
-						<span className="dwsd-obs-filterLabel">{t("obsTargetFilter")}</span>
-						<select className="dwsd-obs-input" value={target} onChange={(event) => { setTarget(event.target.value); }}>
-							<option value="">{t("obsAllTargets")}</option>
-							{targetOptions.map((value) => <option key={value} value={value}>{value}</option>)}
-						</select>
-					</label>
-					<label className="dwsd-obs-check">
-						<input type="checkbox" checked={includeTests} onChange={(event) => { setIncludeTests(event.target.checked); }} />
-						<span>{t("obsIncludeTests")}</span>
-					</label>
-					<button type="button" className="dwsd-obs-btn" disabled={loading} onClick={refresh} aria-label={t("obsRefresh")}>
-						{t(loading ? "obsRefreshing" : "obsRefresh")}
-					</button>
-					<a className="dwsd-obs-btn" href={exportUrl("jsonl", filters)} download>{t("obsExportJsonl")}</a>
-					<a className="dwsd-obs-btn" href={exportUrl("csv", filters)} download>{t("obsExportCsv")}</a>
-				</div>
-			</div>
-			{view === "overview"
+			{activeSection === "data"
+				? null
+				: (
+					<div className="dwsd-obs-toolbarCard">
+						<div className="dwsd-obs-toolbar">
+							<div className="dwsd-obs-toolbarLeft">
+								<RangePicker label={t("obsRange")} value={range} onChange={setRange} t={t} />
+								<label className="dwsd-obs-filter">
+									<span className="dwsd-obs-filterLabel">{t("obsTargetFilter")}</span>
+									<select className="dwsd-obs-input" value={target} onChange={(event) => { setTarget(event.target.value); }}>
+										<option value="">{t("obsAllTargets")}</option>
+										{(target.length > 0 && !targetOptions.includes(target) ? [target, ...targetOptions] : targetOptions).map((value) => <option key={value} value={value}>{targetLabelOf(t, value)}</option>)}
+									</select>
+								</label>
+								<label className="dwsd-obs-check">
+									<input type="checkbox" checked={includeTests} onChange={(event) => { setIncludeTests(event.target.checked); }} />
+									<span>{t("obsIncludeTests")}</span>
+								</label>
+							</div>
+							<div className="dwsd-obs-toolbarRight">
+								<button type="button" className="dwsd-obs-btn" disabled={loading} onClick={refresh}>
+									<span className={loading ? "dwsd-spin" : undefined} aria-hidden="true"><Icon name="refresh" size={13} /></span>
+									<span>{t(loading ? "obsRefreshing" : "obsRefresh")}</span>
+								</button>
+								<a className="dwsd-obs-btn" href={exportUrl("jsonl", filters)} download>{t("obsExportJsonl")}</a>
+								<a className="dwsd-obs-btn" href={exportUrl("csv", filters)} download>{t("obsExportCsv")}</a>
+							</div>
+						</div>
+						{filtered ? (
+							<div className="dwsd-filterChips" role="group" aria-label={t("obsClearFilters")}>
+								{target.length > 0 ? (
+									<span className="dwsd-filterChip">
+										<span>{t("obsTargetFilter")}: {targetLabelOf(t, target)}</span>
+										<button type="button" className="dwsd-filterChipX" aria-label={t("obsClearFilters")} onClick={clearTarget}>
+											<Icon name="x" size={11} />
+										</button>
+									</span>
+								) : null}
+								{errorCode.length > 0 ? (
+									<span className="dwsd-filterChip">
+										<span>{t("obsErrorFilter")}: {errorCode}</span>
+										<button type="button" className="dwsd-filterChipX" aria-label={t("obsClearFilters")} onClick={() => { setErrorCode(""); }}>
+											<Icon name="x" size={11} />
+										</button>
+									</span>
+								) : null}
+								<button type="button" className="dwsd-obs-link" onClick={() => { setTarget(""); setErrorCode(""); }}>{t("obsClearFilters")}</button>
+							</div>
+						) : null}
+					</div>
+				)}
+			{activeSection === "overview"
 				? <Overview
 					t={t}
 					summary={summary}
@@ -176,60 +210,46 @@ export function ObsPage({ t }: { t: (key: string) => string }) {
 					error={error}
 					filtered={filtered}
 					onRefresh={refresh}
-					onOpenTarget={(next) => { setTarget(next); setView("records"); }}
-					onOpenError={(code) => { setErrorCode(code); setView("records"); }}
+					onOpenTarget={(next) => { setTarget(next); changeSection("records"); }}
+					onOpenError={(code) => { setErrorCode(code); changeSection("records"); }}
 					onClearFilters={() => { clearTarget(); setErrorCode(""); }}
 				/>
-				: <Records
-					t={t}
-					filters={filters}
-					targetOptions={targetOptions}
-					errorOptions={summary?.topErrors.map((error) => error.code) ?? []}
-					refreshToken={refreshToken}
-					onResetTarget={clearTarget}
-					onErrorCodeChange={setErrorCode}
-				/>}
-			<details className="dwsd-obs-data">
-				<summary>{t("obsDataManagement")}</summary>
-				{storage !== null ? (
-					<div className="dwsd-obs-storage">
-						<span>{t("obsStorageSize")}: {bytesOf(storage.bytes)}</span>
-						<span>{t("obsStorageRows")}: {numberOf(storage.rows)}</span>
-						<span>{t("obsStorageSources")}: {numberOf(storage.sources)}</span>
-						<span>
-							{t("obsStorageRange")}: {storage.oldest !== null && storage.newest !== null ? `${timeOf(storage.oldest)} ~ ${timeOf(storage.newest)}` : "—"}
-						</span>
-					</div>
-				) : null}
-				<div className="dwsd-obs-clearRow">
-					<button type="button" className="dwsd-obs-btn" disabled={importing} onClick={() => { void runImport(); }}>
-						{importing ? t("obsImporting") : t("obsImport")}
-					</button>
-					<span className="dwsd-obs-hint">
-						{importProgress !== null && importProgress.total > 0
-							? t("obsImportProgress").replace("{done}", String(importProgress.done)).replace("{total}", String(importProgress.total))
-							: t("obsImportHint")}
-					</span>
-				</div>
-				<div className="dwsd-obs-clearRow">
-					<RangePicker className="dwsd-obs-importRange" label={t("obsImportRange")} value={importRange} onChange={setImportRange} t={t} />
-				</div>
-				{imported !== null ? <p className="dwsd-obs-hint" role="status">{imported}</p> : null}
-				<p className="dwsd-obs-hint">{t("obsClearHint")}</p>
-				<div className="dwsd-obs-clearRow">
-					<input
-						className="dwsd-obs-input"
-						type="text"
-						value={clearText}
-						placeholder={t("obsClearPlaceholder")}
-						onChange={(event) => { setClearText(event.target.value); }}
-					/>
-					<button type="button" className="dwsd-obs-btn" disabled={clearText !== "DELETE" || clearing} onClick={() => { void clear(); }}>
-						{t(clearing ? "obsClearing" : "obsClear")}
-					</button>
-				</div>
-				{cleared !== null ? <p className="dwsd-obs-hint" role="status">{cleared}</p> : null}
-			</details>
+				: activeSection === "records"
+					? (
+						<div className="dwsd-obs-view">
+							{error !== null ? <ErrorBanner t={t} message={error} onRetry={refresh} /> : null}
+							<Records
+								t={t}
+								filters={filters}
+								targetOptions={targetOptions}
+								errorOptions={summary?.topErrors.map((item) => item.code) ?? []}
+								refreshToken={refreshToken}
+								onResetTarget={clearTarget}
+								onErrorCodeChange={setErrorCode}
+							/>
+						</div>
+					)
+					: (
+						<div className="dwsd-obs-view">
+							{error !== null ? <ErrorBanner t={t} message={error} onRetry={refresh} /> : null}
+							<DataManagement
+								t={t}
+								filters={filters}
+								storage={storage}
+								importRange={importRange}
+								onImportRangeChange={setImportRange}
+								importing={importing}
+								importProgress={importProgress}
+								imported={imported}
+								onImport={() => { void runImport(); }}
+								clearText={clearText}
+								onClearTextChange={setClearText}
+								clearing={clearing}
+								cleared={cleared}
+								onClear={() => { void clear(); }}
+							/>
+						</div>
+					)}
 		</div>
 	);
 }

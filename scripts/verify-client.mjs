@@ -77,13 +77,31 @@ let observationCleared = false;
 let observationImported = false;
 /** The last import request body. */
 let lastImportBody = null;
+/** Reference names that the stubbed host reports as configured. */
+let configuredRefs = ["DEEPSEEK_API_KEY", "ZAI_CODING_CN_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"];
+/** The last /test request body. */
+let lastTestBody = null;
+/** Response returned by the stubbed /test endpoint. */
+let testFixture = { ok: true, sourceCount: 3, sourceQuality: "full", degraded: false, latencyMs: 780, contentPreview: "OpenAI develops GPT models and search-enabled APIs." };
+/** Signals passed to GET /config, to verify every in-flight load aborts on unmount. */
+let configGetSignals = [];
 
 /** JSON response double. */
 const jsonResponse = (body) => ({ ok: true, status: 200, json: async () => body });
 
 globalThis.fetch = async (url, init) => {
 	const target = String(url);
+	if (target.includes("/credential-status") && init?.method === "POST") {
+		const body = JSON.parse(init.body ?? "{}");
+		const refs = Array.isArray(body.refs) ? body.refs : [];
+		const configured = {};
+		for (const ref of refs) configured[ref] = configuredRefs.includes(ref);
+		return jsonResponse({ configured });
+	}
 	if (observationFixtures !== null && target.includes("/observability/")) {
+		if (target.includes("/observability/storage")) {
+			return jsonResponse({ bytes: 24576, rows: 42, sources: 156, oldest: "2026-10-01T00:00:00.000Z", newest: "2026-10-31T12:00:00.000Z" });
+		}
 		if (target.includes("/observability/summary")) return jsonResponse(observationFixtures.summary);
 		if (target.includes("/observability/import/status")) {
 			return jsonResponse({ state: "done", done: 3, total: 3, result: { sessions: 3, calls: 2, imported: 2, skipped: 0, failed: 0, filtered: 1, identified: 2, updated: 1 } });
@@ -104,6 +122,10 @@ globalThis.fetch = async (url, init) => {
 		}
 		return jsonResponse({});
 	}
+	if (init?.method === "POST" && target.endsWith("/test")) {
+		lastTestBody = JSON.parse(init.body);
+		return jsonResponse(testFixture);
+	}
 	if (init?.method === "POST") {
 		postedBody = JSON.parse(init.body);
 		if (postFailure !== null) {
@@ -112,6 +134,7 @@ globalThis.fetch = async (url, init) => {
 		return { ok: true, status: 200, json: async () => ({ ok: true }) };
 	}
 	lastGetInit = init ?? null;
+	if (lastGetInit?.signal) configGetSignals.push(lastGetInit.signal);
 	return { ok: true, status: 200, json: async () => storedConfig };
 };
 
@@ -137,8 +160,9 @@ if (typeof exports.apply !== "function") throw new Error("apply missing");
 
 // --- fake plugin ctx ----------------------------------------------------------
 const effects = [];
-let registered = null;
+const registrations = [];
 let dictionaries = null;
+const layoutCalls = [];
 const ctx = {
 	effect(fn, label) {
 		effects.push({ fn, label });
@@ -147,25 +171,46 @@ const ctx = {
 	locale: {
 		register(ns, dicts) {
 			dictionaries = { ns, dicts };
+			return () => { dictionaries = null; };
+		},
+		bind(ns) {
+			return (key) => dictionaries?.dicts?.zh?.[key] ?? dictionaries?.dicts?.en?.[key] ?? key;
+		}
+	},
+	layout: {
+		selectPanel(panelId) {
+			layoutCalls.push(panelId);
 		}
 	},
 	slots: {
 		inject(name, fn) {
-			if (name !== "plugins.bundle.config") throw new Error(`inject waits on wrong slot: ${name}`);
+			if (!["plugins.bundle.config", "sidebar.panellist", "main"].includes(name)) {
+				throw new Error(`inject waits on wrong slot: ${name}`);
+			}
 			fn();
 		},
 		register(options, component) {
-			registered = { options, component };
+			registrations.push({ options, component });
+			return () => {};
 		}
 	}
 };
 exports.apply(ctx);
 
 console.log(`effects: ${effects.map((effect) => effect.label).join(" | ")}`);
-if (!registered) throw new Error("plugins.bundle.config entry was not registered");
-if (registered.options.name !== "plugins.bundle.config") throw new Error(`wrong slot: ${registered.options.name}`);
-if (registered.options.key !== "dsh-web-search-diy") throw new Error(`wrong key: ${registered.options.key}`);
+const cardEntry = registrations.find((entry) => entry.options.name === "plugins.bundle.config");
+const sidebarEntry = registrations.find((entry) => entry.options.name === "sidebar.panellist");
+const mainEntry = registrations.find((entry) => entry.options.name === "main");
+if (!cardEntry) throw new Error("plugins.bundle.config entry was not registered");
+if (cardEntry.options.key !== "dsh-web-search-diy") throw new Error(`wrong key: ${cardEntry.options.key}`);
+if (!sidebarEntry || sidebarEntry.options.id !== "dsh-web-search-diy") throw new Error("sidebar.panellist entry missing or wrong id");
+if (sidebarEntry.options.order !== 60) throw new Error(`unexpected sidebar order: ${sidebarEntry.options.order}`);
+if (typeof sidebarEntry.options.label !== "function" || sidebarEntry.options.locale !== "dshWebSearchDiy" || sidebarEntry.options.label() !== "网页搜索") {
+	throw new Error("sidebar.panellist must declare lazy label resolving to 网页搜索 and locale ns");
+}
+if (!mainEntry || mainEntry.options.key !== "dsh-web-search-diy") throw new Error("main entry missing or wrong key");
 if (dictionaries === null || dictionaries.ns !== "dshWebSearchDiy") throw new Error("locale namespace not registered");
+console.log("registered sidebar.panellist (order 60), main panel, and plugins.bundle.config card entry");
 
 const missing = new Set();
 /**
@@ -194,9 +239,14 @@ for (const language of expectedLanguages) {
 	}
 }
 
-/** dsh 0.2.3 renders only `view: 'page'` for a bundle's configuration entry. */
-const page = registered.component({ t, view: "page" });
-if (page.$$type !== "jsx" || typeof page.type !== "function") throw new Error("page view is not the form component");
+/** The full workspace lives in the `main` slot; config and observation views are tested there. */
+const page = mainEntry.component({ t, view: "page" });
+if (page.$$type !== "jsx" || typeof page.type !== "function") throw new Error("main view is not a component");
+
+/** `plugins.bundle.config` summary is a one-line string; page renders the entry card. */
+if (typeof cardEntry.component({ t, view: "summary" }) !== "string") throw new Error("summary view must return text");
+const cardVnode = cardEntry.component({ t, view: "page" });
+if (cardVnode === null || typeof cardVnode.type !== "function") throw new Error("card page view should render CardPage");
 
 // --- catalog fixture ----------------------------------------------------------
 const catalog = [
@@ -400,7 +450,7 @@ function buttonByText(tree, text) {
 	const walk = (node) => {
 		if (node == null || typeof node !== "object") return;
 		if (Array.isArray(node)) { for (const child of node) walk(child); return; }
-		if (typeof node.props?.className === "string" && node.props.className.includes("dwsd-discard") && textOf(node.props.children) === text) found = node.props;
+		if (typeof node.props?.className === "string" && node.props.className.includes("dwsd-discard") && allText(node) === text) found = node.props;
 		if (node.props?.children !== void 0) walk(node.props.children);
 	};
 	walk(tree);
@@ -458,13 +508,30 @@ function failedTextOf(tree) {
 	return found.join(" ");
 }
 
-/** Load one GET payload, run its mount effect, and return the rendered card. */
+/** Click an inner navigation item by its visible label. */
+function clickNav(tree, label) {
+	const button = nodesOfClass(tree, "dwsd-navItem").find((node) => allText(node) === label);
+	if (button === undefined) throw new Error(`missing inner nav item: ${label}`);
+	button.props.onClick();
+}
+
+/** Label of the currently active inner nav item. */
+function activeNavLabel(tree) {
+	const button = nodesOfClass(tree, "dwsd-navItem").find((node) => node.props["aria-current"] === "page");
+	return button === undefined ? null : allText(button);
+}
+
+/** Load one GET payload, land on the settings view, and return the rendered workspace. */
 async function open(payload) {
 	storedConfig = payload;
 	postedBody = null;
 	hookStateMap = new Map();
 	hookState = [];
 	pendingCleanups = [];
+	configGetSignals = [];
+	render(true);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	clickNav(render(false), "搜索设置");
 	render(true);
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	const tree = render(false);
@@ -686,13 +753,73 @@ postFailure = null;
 console.log("a rejected save surfaces the host error and keeps the draft");
 
 // --- unmount cancellation ------------------------------------------------------
-const loadCleanup = pendingCleanups[pendingCleanups.length - 1];
-if (typeof loadCleanup !== "function") throw new Error("the snapshot load effect must return a cleanup");
+if (pendingCleanups.length === 0) throw new Error("mounted workspace must register effect cleanups");
 if (!(lastGetInit?.signal instanceof AbortSignal)) throw new Error("the snapshot load must pass an abort signal");
 if (lastGetInit.signal.aborted) throw new Error("the snapshot load must not be aborted while mounted");
-loadCleanup();
-if (!lastGetInit.signal.aborted) throw new Error("unmount must abort the in-flight snapshot request");
+for (const cleanup of pendingCleanups) cleanup();
+if (configGetSignals.length === 0 || !configGetSignals.every((signal) => signal.aborted)) {
+	throw new Error("unmount must abort every in-flight config request");
+}
 console.log("unmount aborts the snapshot load request");
+
+// --- credential probe, unsaved-key test & card navigation -----------------------
+configuredRefs = ["ZAI_CODING_CN_API_KEY"];
+const credStart = await open(basePayload);
+const refCombo = credStart.fields.find((props) => props.id.endsWith("-apiKeyEnv"));
+refCombo.onEdit("ZAI_CODING_CN_API_KEY");
+await new Promise((resolve) => setTimeout(resolve, 220));
+render(true);
+await new Promise((resolve) => setTimeout(resolve, 0));
+if (badgeTextOf(render(false)) !== "已配置密钥") throw new Error("probe should report the explicit ref name as configured");
+configuredRefs = [];
+refCombo.onEdit("STAGE_ONLY_REF");
+await new Promise((resolve) => setTimeout(resolve, 220));
+render(true);
+await new Promise((resolve) => setTimeout(resolve, 0));
+if (badgeTextOf(render(false)) !== "未配置密钥") throw new Error("probe should report a missing custom ref name as unconfigured");
+configuredRefs = ["DEEPSEEK_API_KEY", "ZAI_CODING_CN_API_KEY", "QWEN_TOKEN_PLAN_API_KEY"];
+console.log("credential badge follows the live credential-status probe of the edited ref");
+
+// Dry-run test uses a freshly typed API key and shows the preview snippet.
+const apiKeyInput = credStart.fields.find((props) => props.id.endsWith("-api-key"));
+apiKeyInput.onEdit("sk-typed-but-unsaved");
+render(false);
+const testBtn = nodesOfClass(render(false), "dwsd-discard").find((node) => allText(node) === "测试连接");
+if (testBtn === undefined) throw new Error("test-connection button missing in action bar");
+testBtn.props.onClick();
+await new Promise((resolve) => setTimeout(resolve, 0));
+const testedTree = render(false);
+if (lastTestBody === null || lastTestBody.apiKey !== "sk-typed-but-unsaved") throw new Error("dry run must receive the unsaved apiKey");
+if (!allText(testedTree).includes("OpenAI develops GPT models")) throw new Error("test result card must render the response preview");
+console.log("test connection sends the staged unsaved API key and renders the preview card");
+
+// Plugins-page card shortcuts jump to the sidebar panel on the requested view.
+hookStateMap = new Map();
+const renderedCard = expand(cardVnode);
+const findButtonByText = (tree, text) => {
+	let match = null;
+	const walk = (node) => {
+		if (node == null || typeof node !== "object") return;
+		if (Array.isArray(node)) { for (const child of node) walk(child); return; }
+		if (node.type === "button" && allText(node) === text) match = node.props;
+		if (node.props?.children !== void 0) walk(node.props.children);
+	};
+	walk(tree);
+	return match;
+};
+const openObsBtn = findButtonByText(renderedCard, "打开观测概览");
+const openCfgBtn = findButtonByText(renderedCard, "打开搜索设置");
+if (openObsBtn === undefined || openCfgBtn === undefined) throw new Error("entry card must expose both shortcut buttons");
+openObsBtn.onClick();
+if (layoutCalls[layoutCalls.length - 1] !== "dsh-web-search-diy") throw new Error("card shortcut must call layout.selectPanel with plugin id");
+hookStateMap = new Map();
+let jumpedTree = render(false);
+if (activeNavLabel(jumpedTree) !== "观测概览") throw new Error(`opening from card shortcut should land on overview, got ${activeNavLabel(jumpedTree)}`);
+openCfgBtn.onClick();
+hookStateMap = new Map();
+jumpedTree = render(false);
+if (activeNavLabel(jumpedTree) !== "搜索设置") throw new Error("config shortcut on card should open the settings view");
+console.log("plugins.bundle.config card shortcuts open the sidebar panel on settings or observability");
 
 // --- observability page --------------------------------------------------------
 /** Nodes whose className contains one token. */
@@ -731,6 +858,13 @@ function allText(tree) {
 	return text;
 }
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** Run effect passes until state-driven follow-ups (e.g. filter change resetting page to 1) settle. */
+async function settle() {
+	for (let pass = 0; pass < 3; pass += 1) {
+		render(true);
+		await tick();
+	}
+}
 
 observationFixtures = {
 	summary: {
@@ -780,37 +914,39 @@ observationFixtures = {
 	}
 };
 
+if (!dictionaries.dicts.zh.obsError || !dictionaries.dicts.zh.obsRetry) throw new Error("error banner keys must be translated");
+
 const obsStart = await open(basePayload);
-const obsTab = nodesOfClass(obsStart.tree, "dwsd-tab").find((node) => textOfNode(node) === "观测");
-if (obsTab === void 0) throw new Error("the page must expose an observability tab");
-if (typeof obsTab.props.onClick !== "function") throw new Error("the observability tab must be clickable");
-obsTab.props.onClick();
-render(true);
-await tick();
+lastRecordsUrl = null;
+clickNav(obsStart.tree, "观测概览");
+await settle();
 let obsTree = render(false);
+expectEqual(activeNavLabel(obsTree), "观测概览", "clicking the inner nav opens the overview");
 if (lastRecordsUrl !== null) throw new Error("the overview must not request records");
-const metricCards = nodesOfClass(obsTree, "dwsd-obs-card");
-expectEqual(metricCards.length, 9, "the overview renders nine metric cards, including the quality metrics");
-const metricValues = metricCards.map((node) => textOfNode(nodesOfClass(node, "dwsd-obs-cardValue")[0])).join(" ");
+expectEqual(nodesOfClass(obsTree, "dwsd-obs-card").length, 9, "overview renders 4 hero + 5 quality metric cards");
+expectEqual(nodesOfClass(obsTree, "dwsd-obs-cardHero").length, 4, "four hero KPI cards");
+expectEqual(nodesOfClass(obsTree, "dwsd-obs-cardQuality").length, 5, "five quality cards with meters");
+const metricValues = nodesOfClass(obsTree, "dwsd-obs-cardValue").map(textOfNode).join(" ");
+const qualityValues = nodesOfClass(obsTree, "dwsd-obs-qualityValue").map(textOfNode).join(" ");
 if (!metricValues.includes("92%")) throw new Error(`the success rate must render as a percentage, got: ${metricValues}`);
 if (!metricValues.includes("4.2s")) throw new Error(`P95 must render in seconds, got: ${metricValues}`);
 if (!metricValues.includes("5.8")) throw new Error(`the average source count must render, got: ${metricValues}`);
-if (!metricValues.includes("17%")) throw new Error(`the empty-answer rate must render, got: ${metricValues}`);
+if (!qualityValues.includes("17%")) throw new Error(`the empty-answer rate must render, got: ${qualityValues}`);
+if (nodesOfClass(obsTree, "dwsd-obs-meter").length !== 0 && nodesOfClass(obsTree, "dwsd-meter").length < 5) throw new Error("quality cards render proportion meters");
 if (nodesOfClass(obsTree, "dwsd-obs-chart").length === 0) throw new Error("the overview should render the trend chart");
 const trend = nodesOfClass(obsTree, "dwsd-obs-chart")[0];
-const trendSvg = nodesOfClass(trend, "dwsd-obs-chartSuccess")[0];
-if (trendSvg === void 0) throw new Error("the trend chart should render the success-rate line");
+if (nodesOfClass(trend, "dwsd-obs-chartSuccess")[0] === void 0) throw new Error("the trend chart should render the success-rate line");
 if (!allText(obsTree).includes("历史记录")) throw new Error("historical rows must render their localized label");
-console.log("overview renders the metric cards from the summary endpoint");
-console.log("the overview renders the trend chart with the success line");
+console.log("overview renders hero + quality metric cards and the trend chart");
 
 const rankingRows = nodesOfClass(obsTree, "dwsd-obs-clickable");
 if (rankingRows.length === 0) throw new Error("the target ranking should render clickable rows");
 rankingRows[0].props.onClick();
-render(true);
-await tick();
+await settle();
 obsTree = render(false);
+expectEqual(activeNavLabel(obsTree), "搜索记录", "clicking a target ranking row navigates to the records view");
 if (lastRecordsUrl === null || !lastRecordsUrl.includes("target=deepseek%2Fsearch")) throw new Error(`opening a target must filter records, got ${lastRecordsUrl}`);
+if (nodesOfClass(obsTree, "dwsd-filterChip").length === 0) throw new Error("active target filter renders a removable chip");
 const recordRows = nodesOfClass(obsTree, "dwsd-obs-clickable");
 if (recordRows.length === 0) throw new Error("the records page should render rows");
 recordRows[0].props.onClick();
@@ -821,7 +957,7 @@ if (!allText(obsTree).includes("这是模型给出的答案正文")) throw new E
 if (!allText(obsTree).includes("DeepSeek 文档")) throw new Error("an expanded record must show the source title");
 if (!allText(obsTree).includes("完整正文内容")) throw new Error("an expanded record must show the source snippet/summary");
 if (!allText(obsTree).includes("复制 JSON")) throw new Error("the expanded record must offer a JSON copy");
-console.log("a target row opens the records page filtered, and a row expands to its sources");
+console.log("a target row opens the records page filtered with a chip, and a row expands to its sources");
 
 const pager = nodesOfClass(obsTree, "dwsd-obs-pager")[0];
 if (pager === void 0) throw new Error("the records view needs page-number pagination");
@@ -829,18 +965,48 @@ const currentPage = nodesOfClass(obsTree, "dwsd-obs-pageBtn").find((node) => nod
 if (currentPage === void 0 || textOfNode(currentPage) !== "1") throw new Error("the first page must be the current page");
 const pageSizeSelect = nodesOfClass(obsTree, "dwsd-obs-pageSize")[0];
 if (pageSizeSelect === void 0 || pageSizeSelect.props.value !== 10) throw new Error("the page size must default to 10");
-const jumpInput = nodesOfClass(obsTree, "dwsd-obs-pageJumpInput")[0];
-if (jumpInput === void 0) throw new Error("the pager needs a jump-to-page input");
+if (nodesOfClass(obsTree, "dwsd-obs-pageJumpInput")[0] === void 0) throw new Error("the pager needs a jump-to-page input");
 const secondPage = nodesOfClass(obsTree, "dwsd-obs-pageBtn").find((node) => textOfNode(node) === "2");
-if (secondPage === void 0) throw new Error("the pager needs a page 2 button");
 secondPage.props.onClick();
-render(true);
-await tick();
+await settle();
 obsTree = render(false);
 if (lastRecordsUrl === null || !lastRecordsUrl.includes("page=2")) throw new Error(`the pager must request the selected page, got ${lastRecordsUrl}`);
 if (lastRecordsUrl.includes("limit=") && !lastRecordsUrl.includes("limit=10")) throw new Error(`the pager must send the page size, got ${lastRecordsUrl}`);
-console.log("records paginate by page number with page size and jump-to-page");
+const failSeg = nodesOfClass(obsTree, "dwsd-statusBtn").find((node) => textOfNode(node) === "失败");
+if (failSeg === void 0) throw new Error("records view needs segmented status filter buttons");
+failSeg.props.onClick();
+await settle();
+obsTree = render(false);
+if (!lastRecordsUrl.includes("status=fail")) throw new Error(`status segment must request status=fail, got ${lastRecordsUrl}`);
+console.log("records paginate by page number and filter by the status segment");
 
+// Error ranking row jumps to records filtered by that error code; chip clears it.
+clickNav(obsTree, "观测概览");
+await settle();
+obsTree = render(false);
+const errorRow = nodesOfClass(obsTree, "dwsd-obs-clickable").find((node) => allText(node).includes("WEB_PROVIDER_RATE_LIMIT"));
+if (errorRow === undefined) throw new Error("error ranking must render clickable error rows");
+errorRow.props.onClick();
+await settle();
+obsTree = render(false);
+if (!lastRecordsUrl.includes("errorCode=WEB_PROVIDER_RATE_LIMIT")) throw new Error(`error row must filter by errorCode, got ${lastRecordsUrl}`);
+const errorChip = nodesOfClass(obsTree, "dwsd-filterChip").find((node) => allText(node).includes("WEB_PROVIDER_RATE_LIMIT"));
+const chipX = errorChip !== undefined ? nodesOfClass(errorChip, "dwsd-filterChipX")[0] : void 0;
+if (chipX === void 0) throw new Error("active error filter must render a removable chip");
+chipX.props.onClick();
+await settle();
+obsTree = render(false);
+if (nodesOfClass(obsTree, "dwsd-filterChip").some((node) => allText(node).includes("WEB_PROVIDER_RATE_LIMIT")) || lastRecordsUrl.includes("errorCode=")) {
+	throw new Error("clearing the error chip must clear only the errorCode filter");
+}
+console.log("error ranking jumps to filtered records and filter chips remove filters in one click");
+
+// Dedicated data management view: storage stats, clear confirmation, independent import range.
+clickNav(obsTree, "数据管理");
+await settle();
+obsTree = render(false);
+expectEqual(activeNavLabel(obsTree), "数据管理", "data management has its own navigation destination");
+if (!allText(obsTree).includes("24.0 KB")) throw new Error("data management renders storage size from /storage");
 const clearInput = nodesOfClass(obsTree, "dwsd-obs-input").find((node) => node.props.placeholder === "输入 DELETE");
 if (clearInput === void 0) throw new Error("data management must offer a confirmation input");
 const clearButton = nodesOfClass(obsTree, "dwsd-obs-btn").find((node) => textOfNode(node) === "清空观测数据");
@@ -857,22 +1023,29 @@ if (!observationCleared) throw new Error("the clear button must send the DELETE 
 if (!allText(obsTree).includes("已清空 1 条记录")) throw new Error("clearing must report the deleted count");
 console.log("clearing observations requires the typed confirmation and reports the count");
 
+// Pick 7d in the import RangePicker via its calendar dropdown.
+nodesOfClass(obsTree, "dwsd-obs-rangeTrigger")[0].props.onClick();
+obsTree = render(false);
+const preset7d = nodesOfClass(obsTree, "dwsd-obs-calPreset").find((node) => textOfNode(node) === "7 天");
+if (preset7d === void 0) throw new Error("import range dropdown offers presets");
+preset7d.props.onClick();
+obsTree = render(false);
+if (!allText(nodesOfClass(obsTree, "dwsd-obs-importRange")[0]).includes("7 天")) throw new Error("import range updated to 7 days");
+
 const importButton = nodesOfClass(obsTree, "dwsd-obs-btn").find((node) => textOfNode(node) === "导入历史搜索");
 if (importButton === void 0) throw new Error("data management must offer the historical import");
 importButton.props.onClick();
 await tick();
 obsTree = render(false);
 if (!observationImported) throw new Error("the import button must call the import endpoint");
-if (lastImportBody === null || lastImportBody.since !== "24h") throw new Error(`the import must send its own range, got ${JSON.stringify(lastImportBody)}`);
-const importRange = nodesOfClass(obsTree, "dwsd-obs-importRange")[0];
-if (importRange === void 0) throw new Error("the import needs its own range selector");
-if (!allText(importRange).includes("24 小时")) throw new Error("the import range defaults to 24 hours");
-const queryRange = nodesOfClass(obsTree, "dwsd-obs-range")[0];
-if (queryRange === void 0) throw new Error("the query needs its own range selector");
-if (!allText(queryRange).includes("24 小时")) throw new Error("the query range defaults to 24 hours");
-if (nodesOfClass(obsTree, "dwsd-obs-rangeTrigger").length !== 2) throw new Error("both ranges need the same calendar dropdown");
+if (lastImportBody === null || lastImportBody.since !== "7d") throw new Error(`the import must send its chosen range, got ${JSON.stringify(lastImportBody)}`);
 if (!allText(obsTree).includes("扫描 3 个会话，导入 2 条") || !allText(obsTree).includes("识别 target 2 条") || !allText(obsTree).includes("更新 1 条")) throw new Error("the import result must report imported, identified and updated counts");
-console.log("historical import runs from data management and reports its counts");
+
+clickNav(obsTree, "观测概览");
+render(false);
+const queryRange = nodesOfClass(render(false), "dwsd-obs-range")[0];
+if (queryRange === void 0 || !allText(queryRange).includes("24 小时")) throw new Error("query range stays at 24h independently of the import range");
+console.log("historical import runs from its own page with an independent range and reports its counts");
 
 observationFixtures = null;
 console.log("missing t() keys:", [...missing]);

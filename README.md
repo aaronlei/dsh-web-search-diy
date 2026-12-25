@@ -16,16 +16,16 @@
 ## Capabilities
 
 - 🧭 **Vendor × protocol matrix** — 20 official targets (16 full + 4 degraded) and 4 custom targets. Only combinations that really search appear in the vendor list; the rest live in a collapsed section with a reason.
-- 🎛️ **Three-layer configuration page** — search kind → protocol → vendor. Fields come from the catalog served by the host; a blank value means the combination's default.
+- 🎛️ **Dedicated sidebar workspace & three-layer selection** — the left sidebar's "Web Search" entry opens a wide settings/observability workspace. Shape cards → protocol segments → vendor card grid; fields come from the host catalog and a blank value means the combination's default.
 - 🧩 **Custom targets** — a template picker performs a one-shot fill (selection resets, nothing is saved); endpoint, path, request field names, and response field names are all editable.
-- 🧪 **Test connection** — runs one real search with the staged draft (nothing saved to the configuration) and grades the result by source quality.
-- 🔐 **Write-only credentials** — API keys are stored through the credentials service, never in the configuration file; each vendor offers its reference chain.
+- 🧪 **Test connection** — runs one real search with the staged draft (including a freshly typed, unsaved API key; nothing is written to config or credentials) and grades the result by source quality with a content preview.
+- 🔐 **Write-only credentials with live probing** — API keys are stored through the credentials service, never in the configuration file; each vendor offers its reference chain, the badge probes the active reference chain live, and a toggle reveals the typed key.
 - 🗂️ **Configuration v3** — one bucket per `vendor/protocol`; v1/v2 files migrate on read and the old file is backed up as `.v2.bak` before the first save.
 - 🪜 **Thinking-effort fallback** — a rejected `reasoning.effort` / `output_config` / `thinking` is dropped one at a time and retried.
 - 📦 **Dispatcher-proof decoding** — bodies are read as bytes and inflated by magic number, independent of dsh's global undici dispatcher.
 - 📄 **Long bodies become source summaries** — standalone search writes its long body into `source.summary` (capped at 2,000 characters) and skips it when the original body equals `snippet`; snippets are capped the same way. The model reads the summary before falling back to the snippet.
 - 🚦 **No credential, no tool** — when the selected target cannot resolve a credential, `web_search` is no longer offered to the model instead of failing after invocation.
-- 📊 **Built-in observability page** — a first-level "Config / Observability" tab. The overview shows searches, success rate, P50/P95, average sources, summary coverage, a target ranking, success-rate/P95 trends and recent records; the records view filters by status and query, expands source details, and copies a record as JSON.
+- 📊 **Built-in observability pages** — inner navigation reaches Overview, Records and Data Management directly. The overview shows 4 hero KPI cards (count, success rate, P50/P95, avg sources), 5 quality metric cards with meters, success-rate/P95 trends, a target ranking and side-by-side error-code / source-domain cards; clicking a ranking row jumps to Records with removable filter chips. Records filter by status segment and query, expand answer and source details, and copy a record as JSON.
 - 🗄️ **Local observation store and historical import** — `node:sqlite` with WAL, 0600 permissions, transactional writes and a 50,000-row retention cap. Importing scans `$DSH_HOME/sessions` for older `web_search` calls and is idempotent; JSONL/CSV export and a typed-`DELETE` clear are available.
 - 🧱 **Failure classes and request timeout** — HTTP statuses, network failures and local timeouts map to stable error codes; `requestTimeoutMs` defaults to 25 s (60 s for test connections), and caller cancellation stays distinct from a timeout.
 - 📅 **Calendar ranges and page-number pagination** — presets plus a month calendar for start/end dates, independently for queries and imports; records page by page number with 10/20/50/100 rows and jump-to-page.
@@ -74,7 +74,9 @@ dsh plugin --profile web add link:./dsh-web-search-diy
 
 ### Configuration page
 
-Location: **Plugins → Installed plugins → the dsh-web-search-diy card** (clicking the card opens this plugin's configuration page). Copy follows Settings → Language (zh, en, ja, es, fr, de, ru, pt).
+Location: the main left sidebar's **"Web Search"** entry (alongside **Plugins** and **Prompt scope**; pinned by default — re-pin it from the "More" menu if tucked away). Clicking it opens a wide workspace with inner navigation for **Settings / Overview / Records / Data management**.
+
+The original path **Sidebar "Plugins" → Installed plugins → dsh-web-search-diy → Settings** now shows a compact entry card with **Open Settings** and **Open Observability** buttons that jump straight to the sidebar panel instead of squeezing the form into the narrow detail column. Copy follows Settings → Language (zh, en, ja, es, fr, de, ru, pt).
 
 - **Search kind**: `In-protocol search` or `Standalone search`. Standalone has no model turn, so model and output-budget fields are hidden.
 - **Protocol**: one of Chat Completions / Responses / Anthropic Messages in-protocol; standalone is fixed to `search`.
@@ -203,7 +205,7 @@ Location: **Plugins → Installed plugins → the dsh-web-search-diy card** (cli
 
 ## Test connection
 
-The page's **Test connection** button runs one real search with the **staged draft**, without persisting the draft (the observation store records one `test` row, excluded from statistics by default):
+The **Test connection** button in the sticky bottom action bar of Settings runs one real search with the **staged draft**, without persisting config (if you just typed a new API Key in the Credentials card, the dry run uses that key without writing it to the credentials service; the observation store records one `test` row, excluded from statistics by default). The result card floats directly above the action bar with latency, source count, degraded flag and a response preview:
 
 - query fixed to `OpenAI`, `maxResults = 3`, timeout 60 s;
 - in-protocol: Responses / Anthropic send `Perform a web search for the query: OpenAI`; Chat sends `OpenAI` directly;
@@ -319,16 +321,19 @@ src/
   mappers/        # source normalization
   observability/  # store, aggregation, historical import, export, endpoints
   client/         # browser half, bundled into one lib/client.js
-    index.tsx     # apply: card registration, stylesheet and dictionaries
-    page.tsx      # config page: shape → protocol → vendor, field form, test/save
-    fields.tsx    # field controls
+    index.tsx     # apply: sidebar.panellist, main and plugins.bundle.config registrations
+    workspace.tsx # workspace shell (inner left nav, active-source card, Plugins-page entry card)
+    page.tsx      # settings: shape cards → protocol segments → vendor grid, credentials card, sticky action bar
+    fields.tsx    # field controls (key reveal toggle, pill enums, combo boxes, switches)
+    icons.tsx     # inline SVG icons, sidebar panel icon, brand artwork and vendor badges
+    navigation.ts # cross-surface view requests between the card and the main panel
     field-meta.ts # enum/boolean/numeric sets, chat variants, advanced section
     draft.ts      # draft normalization, template fill, number coercion
     labels.ts     # protocol/vendor/support copy
-    styles.ts     # card stylesheet
+    styles.ts     # theme tokens, workspace, settings and entry-card stylesheet
     locale.ts     # zh/en dictionaries plus the shared ALL_LOCALES map
     locales/      # ja / es / fr / de / ru / pt dictionaries
-    obs/          # observability page: overview, records, calendar range, charts
+    obs/          # observability: page (shared filters), overview, records, data, calendar, charts
     consts.ts     # loader id and endpoints
     types.ts      # draft and field-prop types
 ```
@@ -337,7 +342,7 @@ src/
 pnpm install
 pnpm run build       # Host ESM + Client CJS
 pnpm run typecheck
-pnpm test            # host tests (199)
+pnpm test            # host tests (204)
 pnpm run test:client # rebuild and verify the client contract
 ```
 

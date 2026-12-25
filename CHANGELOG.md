@@ -7,7 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-26
+
 ### Added
+
+- **Dedicated left sidebar entry and wide workspace.** The client now registers
+  `sidebar.panellist` (id `dsh-web-search-diy`, order 60, localized label) and
+  `main` (key `dsh-web-search-diy`), so clicking **Web Search** in the left
+  sidebar opens a full-width workspace directly instead of the narrow plugin
+  detail settings column. Inner navigation has four destinations: Settings,
+  Overview, Records and Data Management, plus a live active-source card.
+  `plugins.bundle.config` now renders a compact entry card whose **Open
+  Settings** / **Open Observability** buttons jump to the sidebar panel via
+  `layout.selectPanel` (falling back to the inline workspace when the host has
+  no `layout` service).
+- **Credential-status probe and unsaved-key dry runs.** New endpoint
+  `POST /api/web-search-diy/credential-status` (`{ refs }` → per-reference
+  `{ configured }` booleans, validating reference names and capping batches at
+  32) drives a live credential badge even while editing `apiKeyEnv`. `POST
+  /api/web-search-diy/test` accepts an optional `apiKey` used only for that dry
+  run's `resolveApiKey` — never persisted to credentials or config.
 
 - **MiniMax Server Tools support.** New vendor `minimax` with two official targets:
   `minimax/anthropic-messages` (`POST /anthropic/v1/messages`, tool
@@ -31,6 +50,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Settings and observability UI overhaul.** Settings uses selectable shape
+  cards, a protocol segmented bar, a vendor card grid (monograms, support
+  badges, active/saved indicators, degraded reasons and API doc link), a
+  two-column responsive field grid, a unified Credentials card (`apiKeyEnv` +
+  `apiKey` with reveal toggle and active reference chain), template chips with
+  confirmation banner, an advanced section with configured-count badges, a
+  sticky bottom action bar and a floating test-result card with preview, plus
+  a context banner when browsing a non-active combination. Observability
+  splits Overview / Records / Data Management into dedicated views: 4 hero KPI
+  cards + 5 metered quality cards, gradient trend chart, clickable target/error
+  rankings with removable filter chips, status segment filter, richer expanded
+  record details, storage stat tiles, import progress bar, and a separate danger
+  zone. New copy added to all eight bundled locales (including the previously
+  missing `obsError` / `obsRetry` banner strings), with light/dark theme tokens.
 - **`max_uses` is only sent when the target declares `maxUses`.** MiniMax's
   documented tool declaration is just `{ type, name }`, so its targets omit the
   parameter and the other optional Anthropic tool fields.
@@ -38,9 +71,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   custom targets.** MiniMax vendor labels added to all eight client locales;
   the standalone template list now includes MiniMax.
 
+### Fixed
+
+- **Plugin descriptions include MiniMax standalone search.** All eight `locale/*.json` `meta.description` strings and `package.json` now name MiniMax alongside DeepSeek, Kimi and Zhipu for standalone search, guarded by a regression test.
+
 ### Verified
 
-- `tsc --noEmit`, `tsdown`, 199 host tests, and `scripts/verify-client.mjs` all
+- `tsc --noEmit`, `tsdown`, 204 host tests, and `scripts/verify-client.mjs` all
   pass. The MiniMax Token Plan search (`minimax/search`) was verified against
   the live endpoint on 2026-12-26 with a real subscription key: HTTP 200, ten
   `organic[]` results, and `base_resp.status_code = 0`. The response carried

@@ -1,5 +1,5 @@
 /**
- * 记录页：状态/搜索词筛选、时间倒序表格、展开详情与页码分页。
+ * 记录页：状态分段筛选、错误码与搜索词筛选、时间倒序表格、展开详情与页码分页。
  *
  * @module dsh-web-search-diy/client/obs/records
  */
@@ -8,6 +8,7 @@ import type { Filters, ObservationSource, RecordView, StatusKey } from "./types.
 import { fetchRecords } from "./api.ts";
 import { durationOf, numberOf, queryOf, targetLabelOf, timeOf } from "./format.ts";
 import { EmptyState, ErrorBanner, StatusCell, TableSkeleton } from "./shared.tsx";
+import { Icon } from "../icons.tsx";
 
 /** 每页条数选项；默认 10 条。 */
 const PAGE_SIZES: readonly number[] = [10, 20, 50, 100];
@@ -35,7 +36,7 @@ export function pageItemsOf(page: number, totalPages: number): readonly (number 
 	return items;
 }
 
-/** 分页栏：上一页/下一页、页码、每页条数与跳页。 */
+/** 分页栏：总数、上一页/下一页、页码、每页条数与跳页。 */
 function Pager({ t, page, pageSize, total, loading, onPage, onPageSize }: {
 	readonly t: (key: string) => string;
 	readonly page: number;
@@ -53,12 +54,13 @@ function Pager({ t, page, pageSize, total, loading, onPage, onPageSize }: {
 	};
 	const applyJump = (): void => {
 		const value = Number(jump);
-		if (!Number.isFinite(value)) return;
+		if (!Number.isFinite(value) || jump.trim() === "") return;
 		go(Math.trunc(value));
 		setJump("");
 	};
 	return (
 		<div className="dwsd-obs-pager">
+			<span className="dwsd-obs-totalText">{t("obsTotalCount").replace("{count}", numberOf(total))}</span>
 			<div className="dwsd-obs-pageNav">
 				<button type="button" className="dwsd-obs-pageArrow" disabled={loading || page <= 1} aria-label={t("obsPrevPage")} onClick={() => { go(page - 1); }}>‹</button>
 				{pageItemsOf(page, totalPages).map((item, index) => item === "gap"
@@ -145,7 +147,7 @@ function RecordRows({ t, record, open, onToggle, onCopy }: {
 	return [
 		<tr
 			key="row"
-			className="dwsd-obs-clickable"
+			className={open ? "dwsd-obs-clickable dwsd-obs-openRow" : "dwsd-obs-clickable"}
 			tabIndex={0}
 			aria-expanded={open}
 			aria-controls={detailsId}
@@ -157,34 +159,51 @@ function RecordRows({ t, record, open, onToggle, onCopy }: {
 				}
 			}}
 		>
-				<td className="dwsd-obs-timeCell">{timeOf(record.at)}</td>
-				<td className="dwsd-obs-targetCell">{targetLabelOf(t, record.target)}</td>
-				<td className="dwsd-obs-queryCell">{queryOf(record.query)}</td>
-				<td className="dwsd-obs-num">{durationOf(record.durationMs)}</td>
-				<td className="dwsd-obs-num">{numberOf(record.sourceCount)}</td>
-				<td className="dwsd-obs-num dwsd-obs-colSummary">{record.sourceCount === 0 ? "—" : numberOf(record.withSummary)}</td>
+			<td className="dwsd-obs-chevronCell" aria-hidden="true">
+				<span className={open ? "dwsd-chevronOpen" : "dwsd-chevronClosed"}><Icon name="chevronRight" size={14} /></span>
+			</td>
+			<td className="dwsd-obs-timeCell">{timeOf(record.at)}</td>
+			<td className="dwsd-obs-targetCell">{targetLabelOf(t, record.target)}</td>
+			<td className="dwsd-obs-queryCell" title={record.query}>{queryOf(record.query, 64)}</td>
+			<td className="dwsd-obs-num">{durationOf(record.durationMs)}</td>
+			<td className="dwsd-obs-num">{numberOf(record.sourceCount)}</td>
+			<td className="dwsd-obs-num dwsd-obs-colSummary">{record.sourceCount === 0 ? "—" : numberOf(record.withSummary)}</td>
 			<td><StatusCell t={t} ok={record.ok} /></td>
 		</tr>,
 		open ? (
 			<tr key="details" id={detailsId} className="dwsd-obs-detailRow">
-					<td colSpan={7}>
-						<div className="dwsd-obs-detail">
-							{record.errorCode !== void 0 ? (
-								<p className="dwsd-obs-detailError">
-									<strong>{t("obsDetailsError")}:</strong> {record.errorCode}{record.errorMessage !== void 0 ? `: ${record.errorMessage}` : ""}
-								</p>
-							) : null}
+				<td colSpan={8}>
+					<div className="dwsd-obs-detail">
+						<div className="dwsd-detailHeadRow">
 							<p className="dwsd-obs-detailQuery"><strong>{t("obsDetailsQuery")}:</strong> {record.query}</p>
+							<div className="dwsd-obs-detailActions">
+								<button type="button" className="dwsd-obs-btn" onClick={(event) => { event.stopPropagation(); onCopy(); }}>{t("obsCopyJson")}</button>
+							</div>
+						</div>
+						{record.errorCode !== void 0 || record.errorMessage !== void 0 ? (
+							<div className="dwsd-obs-errorBox">
+								<p className="dwsd-obs-detailError">
+									<strong>{t("obsDetailsError")}:</strong> {record.errorCode ?? ""}{record.errorMessage !== void 0 ? `${record.errorCode !== void 0 ? ": " : ""}${record.errorMessage}` : ""}
+								</p>
+							</div>
+						) : null}
+						<div className="dwsd-detailChips">
+							<span className="dwsd-detailChip"><em>{t("obsDetailsKind")}</em>{record.kind}</span>
+							<span className="dwsd-detailChip"><em>{t("obsTableDuration")}</em>{durationOf(record.durationMs)}</span>
+							<span className="dwsd-detailChip"><em>{t("obsTableSources")}</em>{numberOf(record.sourceCount)}</span>
+							<span className="dwsd-detailChip"><em>{t("obsDetailsAnswer")}</em>{numberOf(record.answerChars)}</span>
+							{record.truncated ? <span className="dwsd-detailChip dwsd-detailChipWarn"><em>{t("obsMetricTruncated")}</em></span> : null}
+							{record.sessionId !== void 0 ? <span className="dwsd-detailChip"><em>{t("obsDetailsSession")}</em><code>{record.sessionId}</code></span> : null}
+							<span className="dwsd-detailChip"><em>{t("obsDetailsRecordId")}</em><code>{record.id}</code></span>
+						</div>
+						<div className="dwsd-detailBlock">
+							<p className="dwsd-obs-detailTitle">{t("obsAnswerTitle")}</p>
 							{record.answer !== void 0 && record.answer.length > 0
 								? <pre className="dwsd-obs-answer">{record.answer}</pre>
 								: <p className="dwsd-obs-hint">{t("obsAnswerEmpty")}</p>}
-							<div className="dwsd-obs-detailMeta">
-								<span>{t("obsDetailsKind")}: {record.kind}</span>
-								<span>{t("obsDetailsAnswer")}: {numberOf(record.answerChars)}</span>
-								<span>{t("obsDetailsRecordId")}: {record.id}</span>
-								{record.sessionId !== void 0 ? <span>{t("obsDetailsSession")}: {record.sessionId}</span> : null}
-							</div>
-							<p className="dwsd-obs-detailTitle">{t("obsDetailsSources")}</p>
+						</div>
+						<div className="dwsd-detailBlock">
+							<p className="dwsd-obs-detailTitle">{t("obsDetailsSources")} ({numberOf(record.sources.length)})</p>
 							{record.sources.length === 0
 								? <p className="dwsd-obs-hint">{t("obsNoData")}</p>
 								: <ul className="dwsd-obs-sourceList">
@@ -194,24 +213,23 @@ function RecordRows({ t, record, open, onToggle, onCopy }: {
 										return (
 											<li className="dwsd-obs-sourceItem" key={source.urlHash}>
 												<div className="dwsd-obs-sourceHead">
+													<span className="dwsd-sourceDot" aria-hidden="true">{(source.host || "·").slice(0, 1).toUpperCase()}</span>
 													{href !== void 0
-														? <a className="dwsd-obs-sourceTitle" href={href} target="_blank" rel="noopener noreferrer">{source.title ?? source.host ?? href}</a>
+														? <a className="dwsd-obs-sourceTitle" href={href} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()}>{source.title ?? source.host ?? href}</a>
 														: <span className="dwsd-obs-sourceTitle">{source.title ?? t("obsSourceNoTitle")}</span>}
 													<span className="dwsd-obs-sourceHost">{source.host.length > 0 ? source.host : t("obsSourceNoHost")}</span>
 													<span className="dwsd-obs-marks">{sourceMarks(t, source).map((mark) => <span className="dwsd-obs-mark" key={mark}>{mark}</span>)}</span>
-													<span className="dwsd-obs-sourceHash">{source.urlHash}</span>
+													<span className="dwsd-obs-sourceHash">{source.urlHash.slice(0, 8)}</span>
 												</div>
 												{preview.length > 0 ? <p className="dwsd-obs-sourceText">{preview}</p> : null}
 											</li>
 										);
 									})}
 								</ul>}
-							<div className="dwsd-obs-detailActions">
-								<button type="button" className="dwsd-obs-btn" onClick={(event) => { event.stopPropagation(); onCopy(); }}>{t("obsCopyJson")}</button>
-							</div>
 						</div>
-					</td>
-				</tr>
+					</div>
+				</td>
+			</tr>
 		) : null
 	];
 }
@@ -316,20 +334,43 @@ export function Records(props: RecordsProps) {
 		props.onErrorCodeChange("");
 	};
 
+	const applyTerm = (): void => {
+		setAppliedTerm(term.trim());
+	};
+
+	const clearTerm = (): void => {
+		setTerm("");
+		setAppliedTerm("");
+	};
+
 	const filtered = status !== "all" || appliedTerm.length > 0 || filters.target.length > 0 || filters.errorCode.length > 0;
+	const errorChoices = filters.errorCode.length > 0 && !props.errorOptions.includes(filters.errorCode)
+		? [filters.errorCode, ...props.errorOptions]
+		: props.errorOptions;
+	const statusTabs: readonly { value: StatusKey; labelKey: string }[] = [
+		{ value: "all", labelKey: "obsAllStatuses" },
+		{ value: "ok", labelKey: "obsStatusOk" },
+		{ value: "fail", labelKey: "obsStatusFail" }
+	];
+
 	return (
 		<div className="dwsd-obs-view">
 			{error !== null ? <ErrorBanner t={t} message={error} onRetry={() => { setRetryToken((current) => current + 1); }} /> : null}
-			<div className="dwsd-obs-filters">
-				<label className="dwsd-obs-filter">
-					<span className="dwsd-obs-filterLabel">{t("obsFilterStatus")}</span>
-					<select className="dwsd-obs-input" value={status} onChange={(event) => { setStatus(event.target.value as StatusKey); }}>
-						<option value="all">{t("obsAllStatuses")}</option>
-						<option value="ok">{t("obsStatusOk")}</option>
-						<option value="fail">{t("obsStatusFail")}</option>
-					</select>
-				</label>
-				{props.errorOptions.length > 0 ? (
+			<div className="dwsd-obs-filters dwsd-obs-recordsBar">
+				<div className="dwsd-statusSeg" role="group" aria-label={t("obsFilterStatus")}>
+					{statusTabs.map((tab) => (
+						<button
+							key={tab.value}
+							type="button"
+							aria-pressed={status === tab.value}
+							className={status === tab.value ? "dwsd-statusBtn dwsd-statusBtnOn" : "dwsd-statusBtn"}
+							onClick={() => { setStatus(tab.value); }}
+						>
+							{t(tab.labelKey)}
+						</button>
+					))}
+				</div>
+				{errorChoices.length > 0 ? (
 					<label className="dwsd-obs-filter">
 						<span className="dwsd-obs-filterLabel">{t("obsErrorFilter")}</span>
 						<select
@@ -338,24 +379,30 @@ export function Records(props: RecordsProps) {
 							onChange={(event) => { props.onErrorCodeChange(event.target.value); }}
 						>
 							<option value="">{t("obsAllErrorCodes")}</option>
-							{props.errorOptions.map((code) => <option key={code} value={code}>{code}</option>)}
+							{errorChoices.map((code) => <option key={code} value={code}>{code}</option>)}
 						</select>
 					</label>
 				) : null}
-				<label className="dwsd-obs-filter dwsd-obs-filterGrow">
-					<span className="dwsd-obs-filterLabel">{t("obsFilterQuery")}</span>
+				<div className="dwsd-obs-searchWrap">
+					<span className="dwsd-obs-searchIcon" aria-hidden="true"><Icon name="search" size={14} /></span>
 					<input
-						className="dwsd-obs-input"
+						className="dwsd-obs-input dwsd-obs-searchInput"
 						type="search"
 						value={term}
+						aria-label={t("obsFilterQuery")}
 						placeholder={t("obsFilterQueryHint")}
 						onChange={(event) => { setTerm(event.target.value); }}
 						onKeyDown={(event) => {
-							if (event.key === "Enter") setAppliedTerm(term.trim());
+							if (event.key === "Enter") applyTerm();
 						}}
 					/>
-				</label>
-				<button type="button" className="dwsd-obs-btn" onClick={() => { setAppliedTerm(term.trim()); }}>{t("obsApplyFilters")}</button>
+					{term.length > 0 ? (
+						<button type="button" className="dwsd-obs-searchClear" aria-label={t("clearSearch")} onClick={clearTerm}>
+							<Icon name="x" size={12} />
+						</button>
+					) : null}
+				</div>
+				<button type="button" className="dwsd-obs-btn dwsd-obs-btnOn" onClick={applyTerm}>{t("obsApplyFilters")}</button>
 				{filtered ? <button type="button" className="dwsd-obs-btn" onClick={resetFilters}>{t("obsClearFilters")}</button> : null}
 			</div>
 			{loading && records.length === 0
@@ -368,11 +415,12 @@ export function Records(props: RecordsProps) {
 						{...(filtered ? { actionLabel: t("obsClearFilters"), onAction: resetFilters } : {})}
 					/>
 					: (
-						<div className="dwsd-obs-tableWrap">
+						<div className="dwsd-obs-tableWrap dwsd-obs-recordsWrap">
 							<table className="dwsd-obs-table">
 								<caption className="dwsd-obs-caption">{t("obsRecordsCaption")}</caption>
 								<thead>
 									<tr>
+										<th scope="col" className="dwsd-obs-chevronCell"><span className="dwsd-obs-caption">{t("obsTableStatus")}</span></th>
 										<th scope="col">{t("obsTableTime")}</th>
 										<th scope="col">{t("obsTableTarget")}</th>
 										<th scope="col">{t("obsTableQuery")}</th>

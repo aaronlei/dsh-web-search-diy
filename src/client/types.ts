@@ -77,19 +77,40 @@ export interface SecretFieldProps {
 	disabled?: boolean;
 	onEdit: (text: string) => void;
 }
+/** The four top-level destinations of the workspace (sidebar panel and inner nav). */
+export type WorkspaceView = "config" | "overview" | "records" | "data";
 /** What the slot owner hands one view. */
 export interface SlotProps {
 	t: (key: string) => string;
-	view: string;
+	/** `plugins.bundle.config` view discriminator (`summary` or `page`); absent on `main`. */
+	view?: string;
+	/** `sidebar.panellist` icon requested edge length. */
+	size?: number;
+	/** `sidebar.panellist` active state, forwarded to the icon. */
+	active?: boolean;
 }
-/** The slice of the plugin context this card touches. */
+/** Options for a list slot (`id`) or a keyed slot (`key`) registration. */
+export interface SlotRegistration {
+	name: string;
+	key?: string;
+	id?: string;
+	order?: number;
+	locale?: string;
+	label?: () => string;
+}
+/** The slice of the plugin context this client touches. */
 export interface PluginContext {
-	effect(fn: () => void, label: string): void;
+	effect(fn: () => void | (() => void), label: string): void;
 	locale: {
-		register(ns: string, dictionaries: Readonly<Record<string, Record<string, string>>>): void;
+		register(ns: string, dictionaries: Readonly<Record<string, Record<string, string>>>): (() => void) | void;
+		bind(ns: string): (key: string) => string;
 	};
 	slots: {
-		inject(name: string, fn: () => void): void;
-		register(options: { name: string; key: string; locale: string }, component: (props: SlotProps) => unknown): void;
+		inject(name: string, fn: () => void | (() => void)): void;
+		register(options: SlotRegistration, component: (props: SlotProps) => unknown): (() => void) | void;
+	};
+	/** Host layout service; optional so older compositions degrade to inline rendering. */
+	layout?: {
+		selectPanel?: (id: string) => void;
 	};
 }

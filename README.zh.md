@@ -16,16 +16,16 @@
 ## 核心能力
 
 - 🧭 **厂商 × 协议矩阵** —— 20 个官方 target（16 完整 + 4 降级）与 4 个自定义入口；只有真实能搜索的组合会出现在厂商列表，其余放进「本版未接入的组合」并给出原因。
-- 🎛️ **配置页三层选择** —— 搜索方式 → 协议 → 厂商；字段由 Host 下发的 catalog 决定，留空即用该组合的默认值。
+- 🎛️ **侧边栏独立工作台与三层选择** —— 左侧边栏「网页搜索」直达宽屏设置/观测页；搜索方式卡片 → 协议分段 → 厂商卡片网格；字段由 Host 下发的 catalog 决定，留空即用该组合的默认值。
 - 🧩 **自定义接入** —— 模板下拉只做一次性填充（选完清空、不保存）；端点、路径、请求字段名与响应字段名都可覆盖。
-- 🧪 **测试连接** —— 用当前草稿跑一次真实搜索（不写配置），按来源质量分档提示。
-- 🔐 **凭据只写** —— API key 经凭据服务保存，不写入配置文件；引用名按厂商给出候选链。
+- 🧪 **测试连接** —— 用当前草稿（含刚输入未保存的 API Key）跑一次真实搜索（不写配置、不落 Key），按来源质量分档提示并展示内容预览。
+- 🔐 **凭据只写与实时探测** —— API key 经凭据服务保存，不写入配置文件；引用名按厂商给出候选链，徽标实时探测当前引用链是否已配置，支持密码显隐。
 - 🗂️ **配置 v3** —— 按 `vendor/protocol` 分桶；v1/v2 读取时迁移，首次保存前备份 `.v2.bak`。
 - 🪜 **思考档位自动降级** —— 被端点 400 拒绝的 `reasoning.effort` / `output_config` / `thinking` 会逐个移除后重试。
 - 📦 **响应解码对 dispatcher 免疫** —— 按字节读取并按魔数解压，不受 dsh 全局 undici dispatcher 影响。
 - 📄 **正文进入来源摘要** —— 纯工具搜索的长正文写入 `source.summary`（上限 2,000 字符），原文与 `snippet` 相同时不重复写；`snippet` 同样截到 2,000 字符。模型优先读取摘要。
 - 🚦 **无凭据不暴露工具** —— 当前 target 解析不出凭据时，`web_search` 不再出现在模型上下文，避免调用后才报错。
-- 📊 **内置观测页** —— 「配置 / 观测」一级 tab；概览给出搜索次数、成功率、P50/P95、平均来源、摘要覆盖、无来源率、空答案率、截断率、超时率、target、失败码与来源域名排行、含错误柱的成功率/P95 趋势以及最近记录；记录页按状态、搜索词筛选，展开来源明细，复制整条 JSON。
+- 📊 **内置观测页** —— 内层导航直达「观测概览 / 搜索记录 / 数据管理」；概览给出 4 张核心 KPI（搜索次数、成功率、P50/P95、平均来源）、5 张质量指标进度条卡、成功率/P95 趋势、target 排行与双列失败码/来源域名占比卡；点击排行行自动跳到记录页并带上可一键移除的筛选 chip；记录页支持状态分段筛选、搜索词筛选、展开回答与来源明细、复制整条 JSON。
 - 🗄️ **本地观测库与历史导入** —— `node:sqlite` 落盘（WAL、0600、事务写入、只保留最近 50,000 条）；导入扫描 `$DSH_HOME/sessions` 里旧的 `web_search` 调用，重复导入只补新增；支持 JSONL/CSV 导出与需输入 `DELETE` 的清空。
 - 🧱 **失败分层与超时** —— HTTP 状态、网络失败与本地超时归为稳定错误码；`requestTimeoutMs` 默认 25 秒（测试连接 60 秒），调用方取消与超时分开记录。
 - 📅 **日历时间范围与页码分页** —— 预设范围之外可用月历选择起止日期，查询与导入各自独立；记录页按页码翻页，支持 10/20/50/100 条每页与跳页。
@@ -74,7 +74,9 @@ dsh plugin --profile web add link:./dsh-web-search-diy
 
 ### 配置页
 
-位置：侧栏 **插件 → 已安装插件 → dsh-web-search-diy 卡片**（点击卡片即进入本插件的配置页）。页面跟随 设置 → 语言（zh、en、ja、es、fr、de、ru、pt）。
+位置：主界面左侧边栏 **「网页搜索」**（与「插件」「提示词与能力作用域」同级的面板入口，默认固定显示；若被收纳可在「更多」菜单重新固定）。点击该入口直接打开独立宽屏工作台，内层左侧导航包含 **搜索设置 / 观测概览 / 搜索记录 / 数据管理**。
+
+也可走原路径 **侧栏「插件」→ 已安装插件 → dsh-web-search-diy → 设置**：插件详情页不再塞入狭窄表单，而是提供「打开搜索设置」「打开观测概览」两个按钮一键跳到左侧栏面板。页面跟随 设置 → 语言（zh、en、ja、es、fr、de、ru、pt）。
 
 - **搜索方式**：`协议内置搜索` 与 `纯工具搜索`；纯工具没有模型回合，表单不显示模型与输出上限。
 - **协议**：内置下三选一（Chat Completions / Responses / Anthropic Messages）；纯工具固定 `search`。
@@ -203,7 +205,7 @@ dsh plugin --profile web add link:./dsh-web-search-diy
 
 ## 测试连接
 
-配置页底部的「测试连接」用**当前草稿**执行一次真实搜索，不写配置文件（观测库会记一条 `test` 记录，默认不计入统计）：
+设置页底部吸底操作栏的「测试连接」用**当前草稿**执行一次真实搜索，不写配置文件（若刚在「凭据与密钥」卡输入了新的 API Key，测试直接带上该 Key 干跑、不写入凭据服务；观测库会记一条 `test` 记录，默认不计入统计）。测试结果卡片浮在操作栏正上方，展示延迟、来源数、降级提示与返回内容预览：
 
 - 查询词固定 `OpenAI`，`maxResults = 3`，超时 60 秒；
 - 协议内置：Responses / Anthropic 发送 `Perform a web search for the query: OpenAI`，Chat 直接发送 `OpenAI`；
@@ -240,7 +242,7 @@ dsh plugin --profile web add link:./dsh-web-search-diy
 - **采集**：provider 在每次真实搜索与测试连接结束时上报一条 outcome，成功和失败都记；字段包括 target / vendor / protocol、会话 id、搜索词、耗时、错误码与来源计数。采集出口自身再兜一层异常，写入失败只告警一次，搜索返回值不受影响。
 - **存储**：`node:sqlite` 写入 `$DSH_HOME/web-search-diy/observations.db`；启用 WAL、`busy_timeout` 与外键，目录和文件分别收紧到 0700 / 0600。一条记录与它的来源明细在同一事务内提交；启动时按 `PRAGMA user_version` 迁移，并只保留最近 50,000 条（不按时间删除，避免导入的旧记录被时间窗口清掉）。`node:sqlite` 不可用、目录不可写或数据库损坏时，整层观测禁用，搜索照常工作。
 - **失败分层**：`401/403` → `WEB_PROVIDER_AUTH`；`408/504` 与本地超时 → `WEB_PROVIDER_TIMEOUT`；`429` → `WEB_PROVIDER_RATE_LIMIT`；`5xx` → `WEB_PROVIDER_SERVER`；其余 4xx（`400` 除外）→ `WEB_PROVIDER_REQUEST`；`400` 与响应体不可解析 → `WEB_PROVIDER_ERROR`；网络失败 → `WEB_PROVIDER_NETWORK`；调用方取消 → `WEB_ABORTED`。
-- **查询与分页**：`GET /api/web-search-diy/observability/summary|records|export`、`DELETE .../records`、`POST .../import`（`{async:true}` 立即返回 202，进度与结果看 `GET .../import/status`）。P50/P95 在应用层对 `duration_ms` 排序后线性插值，不依赖 SQLite 窗口函数；记录页按 `page` / `limit` 取一页，同时返回筛选后的 `total`，`status`、`errorCode` 与搜索词共同收窄结果，页码越界时夹紧到最后一页。`GET .../storage` 返回库大小、记录/来源行数与记录时间跨度。清空记录后执行 `VACUUM` 回收文件空间。
+- **查询与分页**：凭据状态探测 `POST /api/web-search-diy/credential-status`（入参 `{ refs: [...] }`，逐个返回 `{ configured: { ref: boolean } }`，只返回布尔值不返回密钥内容）。`GET /api/web-search-diy/observability/summary|records|export`、`DELETE .../records`、`POST .../import`（`{async:true}` 立即返回 202，进度与结果看 `GET .../import/status`）。P50/P95 在应用层对 `duration_ms` 排序后线性插值，不依赖 SQLite 窗口函数；记录页按 `page` / `limit` 取一页，同时返回筛选后的 `total`，`status`、`errorCode` 与搜索词共同收窄结果，页码越界时夹紧到最后一页。`GET .../storage` 返回库大小、记录/来源行数与记录时间跨度。清空记录后执行 `VACUUM` 回收文件空间。
 - **时间范围**：`since` 接受相对预设或 ISO 时间，`until` 只接受 ISO 时间；自定义结束日按本地自然日的 `23:59:59.999` 计入。预设与「至今」不发送 `until`，默认范围是近 24 小时；查询范围与导入范围各自独立。
 - **历史导入**：扫描会话日志里的 `tool/call`（`web_search`）与对应结果，按 `history:<sessionId>:<seq>` 生成确定性 id，重复导入只补新增。新版本所有协议都会在调用与结果之间写入 `web/deepseek-search-llm-request` 事件并携带 target；旧事件没有 target 时按 catalog 默认端点回退；两者都没有时记为 `historical`（界面显示「历史记录」）。导入可限定 `since` / `until`，也能为已存在的历史记录补全 target；文件 mtime 早于导入起点的会话整份跳过、不再解压，异步导入按文件回报进度。
 
@@ -319,16 +321,19 @@ src/
   mappers/        # 来源归一化
   observability/  # 观测库、聚合、历史导入、导出、观测端点
   client/         # 浏览器侧，构建为单个 lib/client.js
-    index.tsx     # apply：卡片注册、样式与词典
-    page.tsx      # 配置页：形态 → 协议 → 厂商、字段表单、测试/保存
-    fields.tsx    # 字段控件
+    index.tsx     # apply：sidebar.panellist / main / plugins.bundle.config 三处槽位注册
+    workspace.tsx # 工作台外壳（内层左侧导航 + 当前生效源卡 + 插件页跳转卡片）
+    page.tsx      # 搜索设置：形态卡片 → 协议分段 → 厂商网格、凭据卡、吸底操作栏与测试卡
+    fields.tsx    # 字段控件（含密钥显隐、胶囊枚举、组合下拉、开关）
+    icons.tsx     # 内联 SVG 图标、侧栏入口图标、品牌图形与厂商徽标
+    navigation.ts # 卡片与 main 面板之间的跨表面导航状态
     field-meta.ts # 枚举/布尔/数字集合、Chat 变体、高级区
     draft.ts      # 草稿归一化、模板填充、数值转换
     labels.ts     # 协议/厂商/支持度文案
-    styles.ts     # 卡片样式
+    styles.ts     # 设计变量、工作台、设置页与入口卡片样式
     locale.ts     # 中英文案与 ALL_LOCALES 映射
     locales/      # 日、西班牙、法、德、俄、葡萄牙语词典
-    obs/          # 观测页：概览、记录、日历范围、趋势图、样式
+    obs/          # 观测：page（共享筛选容器）、overview、records、data（数据管理）、日历、趋势图、样式
     consts.ts     # loader id 与端点
     types.ts      # 草稿与字段 props 类型
 ```
@@ -337,7 +342,7 @@ src/
 pnpm install
 pnpm run build       # Host ESM + Client CJS 双产物
 pnpm run typecheck
-pnpm test            # Host 测试（199 项）
+pnpm test            # Host 测试（204 项）
 pnpm run test:client # 重建并校验 Client 契约
 ```
 
