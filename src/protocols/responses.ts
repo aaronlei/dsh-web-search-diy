@@ -26,7 +26,8 @@ function isWebSearchBlock(type: string): boolean {
  * - `action.sources[]`（`{type:"url", url, title?}`），OpenAI / Kimi / 千问形状；
  * - `action.type` 为 `open_page` / `find_in_page` 时的 `action.url`，DeepSeek 形状；
  * - 同一块上的 `results[]`（`{url, title, snippet}`），智谱形状，作为元数据兜底；
- * - `output_text` 上的 `url_citation` 注解，提供标题或在没有块 URL 时提供唯一 URL。
+ * - `output_text` 上的 `url_citation` 注解，提供标题或在没有块 URL 时提供唯一 URL；
+ *   注解自带的 `content`（MiniMax 形状）在块没有 snippet 时作为摘要兜底。
  *
  * 回答文本取 `phase: "final_answer"` 的消息，否则取最后一个非空 `output_text`。
  *
@@ -40,6 +41,7 @@ export function mapResponsesResponse(data: unknown): WebSearchResult {
 	const sources: MutableSource[] = [];
 	const titles = new Map<string, string>();
 	const sourceTitles = new Map<string, string>();
+	const annotationSnippets = new Map<string, string>();
 	const resultDetails = new Map<string, Record<string, unknown>>();
 	const addSource = (url: string | undefined): void => {
 		if (url === void 0 || seen.has(url)) return;
@@ -90,6 +92,8 @@ export function mapResponsesResponse(data: unknown): WebSearchResult {
 					addSource(url);
 					const title = asString(annotation.title);
 					if (title !== void 0 && title.length > 0) titles.set(url, title);
+					const annotationContent = asString(annotation.content);
+					if (annotationContent !== void 0 && annotationContent.length > 0 && !annotationSnippets.has(url)) annotationSnippets.set(url, annotationContent);
 				}
 				const text = asString(item.text);
 				if (text !== void 0 && text.length > 0) {
@@ -115,7 +119,9 @@ export function mapResponsesResponse(data: unknown): WebSearchResult {
 			if (detailTitle !== void 0 && detailTitle.length > 0) source.title = detailTitle;
 		}
 		const detailSnippet = asString(detail?.snippet);
-		if (source.snippet === void 0 && detailSnippet !== void 0 && detailSnippet.length > 0) source.snippet = detailSnippet;
+		const annotationSnippet = annotationSnippets.get(source.url);
+		const snippet = detailSnippet !== void 0 && detailSnippet.length > 0 ? detailSnippet : annotationSnippet;
+		if (source.snippet === void 0 && snippet !== void 0) source.snippet = snippet;
 	}
 	return {
 		...answerText !== void 0 ? { content: answerText } : {},

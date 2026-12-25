@@ -71,6 +71,70 @@ const RESPONSES_BODY = {
 const ANTHROPIC_BODY = {
 	content: [{ type: "web_search_tool_result", content: [{ type: "web_search_result", url: "https://b.example/1", title: "B", page_age: "April 30, 2025" }] }]
 };
+const MINIMAX_ANTHROPIC_BODY = {
+	id: "0722ab84a6341c026ba2a809efbfcf30",
+	type: "message",
+	role: "assistant",
+	model: "MiniMax-M4",
+	content: [
+		{ thinking: "需要搜索今天的天气。", signature: "sig", type: "thinking" },
+		{ text: "我来帮你搜索一下。", type: "text" },
+		{ type: "server_tool_use", id: "call_function_1", name: "web_search", input: { query: "上海今天天气预报" } },
+		{
+			type: "web_search_tool_result",
+			tool_use_id: "call_function_1",
+			content: [{
+				type: "web_search_result",
+				title: "上海24小时天气",
+				url: "https://weather.example/1",
+				page_age: "2026/10/17 20:00:15",
+				content: "上海今天多云到阴，22~28℃。"
+			}]
+		},
+		{ text: "今天上海多云到阴，22~28℃。", type: "text" }
+	],
+	stop_reason: "end_turn"
+};
+const MINIMAX_RESPONSES_BODY = {
+	id: "0722aabe22b03a2b97547a5ef5e9f5d3",
+	object: "response",
+	model: "MiniMax-M4",
+	status: "completed",
+	output: [
+		{ id: "rs", type: "reasoning", status: "completed", summary: [], content: [{ type: "reasoning_text", text: "需要搜索。" }] },
+		{ id: "msg_a", type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text: "我来帮你搜索一下。", annotations: [] }] },
+		{ id: "call_function_1", type: "web_search_call", status: "completed", action: { type: "search", query: "上海今天天气预报" } },
+		{
+			id: "msg_b",
+			type: "message",
+			status: "completed",
+			role: "assistant",
+			content: [{
+				type: "output_text",
+				text: "今天上海多云到阴，22~28℃。",
+				annotations: [{
+					type: "url_citation",
+					title: "上海24小时天气",
+					url: "https://weather.example/1",
+					start_index: 0,
+					end_index: 0,
+					content: "上海今天多云到阴，22~28℃。"
+				}]
+			}]
+		}
+	],
+	output_text: "我来帮你搜索一下。今天上海多云到阴，22~28℃。"
+};
+const MINIMAX_SEARCH_BODY = {
+	organic: [{
+		title: "上海24小时天气",
+		link: "https://weather.example/1",
+		snippet: "上海今天多云到阴，22~28℃。",
+		date: "2026-10-17"
+	}],
+	related_searches: [{ query: "上海未来一周天气" }],
+	base_resp: { status_code: 0, status_msg: "" }
+};
 const ZHIPU_CHAT_BODY = {
 	choices: [{ message: { content: "answer", web_search: [{ link: "https://c.example/1", title: "C" }] } }]
 };
@@ -234,6 +298,59 @@ describe("vendor-specific tool parameters", () => {
 		const options = optionsFor("openrouter/chat-completions", { model: "x", xSearch: '{"allowed_x_handles":["OpenRouterAI"]}' });
 		const { calls } = await runSearch(options, [{ body: ANNOTATIONS_BODY }]);
 		assert.deepEqual(calls[0].body.tools[0].parameters.x_search, { allowed_x_handles: ["OpenRouterAI"] });
+	});
+});
+
+describe("minimax server tools", () => {
+	it("posts MiniMax's Messages surface with the documented tool declaration", async () => {
+		const { result, calls } = await runSearch(optionsFor("minimax/anthropic-messages"), [{ body: MINIMAX_ANTHROPIC_BODY }]);
+		assert.equal(calls[0].url, "https://api.minimax.cn/anthropic/v1/messages");
+		assert.equal(calls[0].headers["x-api-key"], "sk-test");
+		assert.equal(calls[0].headers["anthropic-version"], "2023-06-01");
+		assert.deepEqual(calls[0].body.tools, [{ type: "web_search_20250305", name: "web_search" }]);
+		assert.equal(calls[0].body.model, "MiniMax-M4");
+		assert.equal(calls[0].body.thinking, void 0);
+		assert.equal(calls[0].body.output_config, void 0);
+		assert.deepEqual(result.sources, [{
+			url: "https://weather.example/1",
+			title: "上海24小时天气",
+			snippet: "上海今天多云到阴，22~28℃。",
+			publishedAt: "2026-10-17"
+		}]);
+		assert.equal(result.content, "我来帮你搜索一下。\n今天上海多云到阴，22~28℃。");
+	});
+
+	it("continues a paused MiniMax turn with the full assistant content", async () => {
+		const paused = {
+			content: [
+				{ type: "server_tool_use", id: "call_1", name: "web_search", input: { query: "上海天气" } },
+				{ type: "web_search_tool_result", tool_use_id: "call_1", content: [{ type: "web_search_result", url: "https://weather.example/2", title: "天气" }] }
+			],
+			stop_reason: "pause_turn"
+		};
+		const final = { content: [{ type: "text", text: "补充后的最终答案。" }], stop_reason: "end_turn" };
+		const { result, calls } = await runSearch(optionsFor("minimax/anthropic-messages"), [{ body: paused }, { body: final }]);
+		assert.equal(calls.length, 2);
+		assert.equal(calls[1].url, "https://api.minimax.cn/anthropic/v1/messages");
+		assert.equal(calls[1].body.messages.length, 2);
+		assert.equal(calls[1].body.messages[1].role, "assistant");
+		assert.deepEqual(calls[1].body.messages[1].content, paused.content);
+		assert.equal(result.content, "补充后的最终答案。");
+		assert.deepEqual(result.sources, [{ url: "https://weather.example/2", title: "天气" }]);
+	});
+
+	it("posts MiniMax's Responses surface with the bare web_search tool and maps annotations", async () => {
+		const { result, calls } = await runSearch(optionsFor("minimax/responses"), [{ body: MINIMAX_RESPONSES_BODY }]);
+		assert.equal(calls[0].url, "https://api.minimax.cn/v1/responses");
+		assert.equal(calls[0].body.model, "MiniMax-M4");
+		assert.deepEqual(calls[0].body.tools, [{ type: "web_search" }]);
+		assert.equal(calls[0].body.include, void 0);
+		assert.equal(result.content, "今天上海多云到阴，22~28℃。");
+		assert.deepEqual(result.sources, [{
+			url: "https://weather.example/1",
+			title: "上海24小时天气",
+			snippet: "上海今天多云到阴，22~28℃。"
+		}]);
 	});
 });
 
@@ -559,6 +676,28 @@ describe("standalone targets", () => {
 		assert.equal(calls[0].body.q, "测试查询");
 		assert.equal(calls[0].body.size, 5);
 		assert.deepEqual(result.sources, [{ url: "https://h.example/1", title: "H", snippet: "D" }]);
+	});
+
+	it("posts MiniMax's Token Plan web_search body with its MCP source header", async () => {
+		const { result, calls } = await runSearch(optionsFor("minimax/search"), [{ body: MINIMAX_SEARCH_BODY }]);
+		assert.equal(calls[0].url, "https://api.minimax.cn/v1/coding_plan/search");
+		assert.equal(calls[0].headers.authorization, "Bearer sk-test");
+		assert.equal(calls[0].headers["MM-API-Source"], "Minimax-MCP");
+		assert.deepEqual(calls[0].body, { q: "测试查询" });
+		assert.deepEqual(result.sources, [{
+			url: "https://weather.example/1",
+			title: "上海24小时天气",
+			snippet: "上海今天多云到阴，22~28℃。",
+			publishedAt: "2026-10-17"
+		}]);
+		assert.equal(result.content, "1. 上海24小时天气\n上海今天多云到阴，22~28℃。");
+	});
+
+	it("surfaces MiniMax's base_resp failure instead of an empty result", async () => {
+		await assert.rejects(
+			runSearch(optionsFor("minimax/search"), [{ body: { organic: [], related_searches: [], base_resp: { status_code: 1004, status_msg: "invalid api key" } } }]),
+			(error) => error instanceof WebError && error.code === "WEB_PROVIDER_AUTH" && /invalid api key/u.test(error.message)
+		);
 	});
 });
 

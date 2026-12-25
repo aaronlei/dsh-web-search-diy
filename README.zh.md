@@ -11,11 +11,11 @@
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img alt="dsh 插件" src="https://img.shields.io/badge/dsh-plugin-4D6BFE?style=flat-square"></a>
 </p>
 
-> **DeepSeek Harness（DSH）网页搜索提供方插件**。按「厂商 × 协议」为内置 `web_search` 工具提供后端：三种协议内置搜索（Chat Completions / Responses / Anthropic Messages）与纯工具搜索，覆盖 DeepSeek、Kimi、智谱、千问、OpenAI、Anthropic、OpenRouter，并提供四个自定义入口。结果统一归一为**结构化引用来源**，供调用方模型作为作答依据。插件同时内置观测页，记录每次搜索的耗时、错误与来源，并支持从旧会话日志补录历史调用。
+> **DeepSeek Harness（DSH）网页搜索提供方插件**。按「厂商 × 协议」为内置 `web_search` 工具提供后端：三种协议内置搜索（Chat Completions / Responses / Anthropic Messages）与纯工具搜索，覆盖 DeepSeek、Kimi、智谱、千问、OpenAI、Anthropic、OpenRouter、MiniMax，并提供四个自定义入口。结果统一归一为**结构化引用来源**，供调用方模型作为作答依据。插件同时内置观测页，记录每次搜索的耗时、错误与来源，并支持从旧会话日志补录历史调用。
 
 ## 核心能力
 
-- 🧭 **厂商 × 协议矩阵** —— 17 个官方 target（13 完整 + 4 降级）与 4 个自定义入口；只有真实能搜索的组合会出现在厂商列表，其余放进「本版未接入的组合」并给出原因。
+- 🧭 **厂商 × 协议矩阵** —— 20 个官方 target（16 完整 + 4 降级）与 4 个自定义入口；只有真实能搜索的组合会出现在厂商列表，其余放进「本版未接入的组合」并给出原因。
 - 🎛️ **配置页三层选择** —— 搜索方式 → 协议 → 厂商；字段由 Host 下发的 catalog 决定，留空即用该组合的默认值。
 - 🧩 **自定义接入** —— 模板下拉只做一次性填充（选完清空、不保存）；端点、路径、请求字段名与响应字段名都可覆盖。
 - 🧪 **测试连接** —— 用当前草稿跑一次真实搜索（不写配置），按来源质量分档提示。
@@ -43,9 +43,10 @@
 | OpenAI | ◐ 仅 `gpt-5-search-api` | ✅ 完整 `filters` / `include` | ✗ 无该端点 | ✗ |
 | Anthropic | ✗ | ✗ | ✅ 原生 `web_search` | ✗ |
 | OpenRouter | ✅ `openrouter:web_search` | ✅ 同一 server tool | ◐ 别名，待测 | ✗ |
+| MiniMax | ✗ Server Tools 仅 Messages / Responses | ✅ `web_search` + `url_citation` | ✅ `web_search_20250305` | ✅ `/v1/coding_plan/search`（MCP `web_search`） |
 | 自定义 | ⚙ 模板 + 四变体 | ⚙ 模板 + `toolType` | ⚙ 模板 + `toolType` | ⚙ 模板 + 8 个映射字段 |
 
-> 完整 13 个、降级 4 个（其中 OpenRouter Anthropic 待实测）、自定义 4 个。另有 8 条 `unsupported` 元数据只用于折叠区说明，不生成配置桶。
+> 完整 16 个、降级 4 个（其中 OpenRouter Anthropic 待实测）、自定义 4 个。另有 9 条 `unsupported` 元数据只用于折叠区说明，不生成配置桶。
 
 ## 安装
 
@@ -147,12 +148,14 @@ dsh plugin --profile web add link:./dsh-web-search-diy
 | Responses · 智谱 / 千问 | `toolType`、`includeSources`、`reasoningEffort` |
 | Responses · DeepSeek | `toolType`；模型锁定 `deepseek-v4-pro`，不发 `include` |
 | Responses · OpenRouter | `toolType`、`includeSources`、`engine`、`mode`、`maxResults`、`maxUses`、`maxTotalResults`、`searchContextSize`、`maxCharacters`、`userLocation`、`allowedDomains`、`excludedDomains`、`xSearch` |
+| Responses · MiniMax | `toolType`；不发 `include`、`filters` 等未在官方文档声明的参数 |
 | Anthropic Messages | `toolType`、`maxUses`、`thinking`、`effort`、`allowedDomains`、`blockedDomains`、`userLocation`、`responseInclusion` |
+| Anthropic Messages · MiniMax | `toolType`、`thinking`、`effort`；不发 `max_uses`、域名过滤等未在官方文档声明的参数 |
 | Chat · 智谱 | `searchEngine`、`count`、`searchRecencyFilter`、`contentSize`、`searchDomainFilter`、`requireSearch`、`searchPrompt`、`reasoningEffort` |
 | Chat · 千问 | `searchStrategy`、`forcedSearch`、`freshness`、`assignedSiteList`、`searchExtension`、`promptIntervene` |
 | Chat · OpenRouter | `engine`、`mode`、`maxResults`、`maxUses`、`maxTotalResults`、`searchContextSize`、`maxCharacters`、`userLocation`、`allowedDomains`、`excludedDomains`、`xSearch` |
 | Chat · OpenAI | 无搜索参数；模型锁定 `gpt-5-search-api` |
-| 纯工具 | `count`、`includeContent`、`searchEngine` / `contentSize` / `searchRecencyFilter` / `searchDomainFilter`（智谱）、`oriQuestion` / `localization`（DeepSeek）、`timeoutSeconds`（Kimi）、`digestEntries`、`digestSnippetChars`；自定义另含 `path` 与 8 个映射字段 |
+| 纯工具 | `count`、`includeContent`、`searchEngine` / `contentSize` / `searchRecencyFilter` / `searchDomainFilter`（智谱）、`oriQuestion` / `localization`（DeepSeek）、`timeoutSeconds`（Kimi）、`digestEntries`、`digestSnippetChars`（MiniMax 仅这两项，且请求只发 `q`）；自定义另含 `path` 与 8 个映射字段 |
 
 > `oriQuestion` 把本次触发搜索的用户原话作为 DeepSeek 的 `ori_question` 发送：折叠连续空白、截断到 128 字符，取自当前发起会话，不在会话中时自动省略。与官方 `web-deepseek-api` 的 `sendOriginalQuestion` 使用同一数据源。
 
@@ -188,6 +191,9 @@ dsh plugin --profile web add link:./dsh-web-search-diy
 | `openrouter/chat-completions` | ✅ | `https://openrouter.ai/api/v1` | 用户填写 | `OPENROUTER_API_KEY` |
 | `openrouter/responses` | ✅ | `https://openrouter.ai/api/v1` | 用户填写 | `OPENROUTER_API_KEY` |
 | `openrouter/anthropic-messages` | ◐ | `https://openrouter.ai/api` | 用户填写 | `OPENROUTER_API_KEY` |
+| `minimax/anthropic-messages` | ✅ | `https://api.minimax.cn/anthropic` | `MiniMax-M4` | `MINIMAX_API_KEY` → `MINIMAX_CN_API_KEY` |
+| `minimax/responses` | ✅ | `https://api.minimax.cn/v1` | `MiniMax-M4` | 同上 |
+| `minimax/search` | ✅ | `https://api.minimax.cn` | — | `MINIMAX_API_KEY` → `MINIMAX_CN_API_KEY`（Token Plan 订阅 Key） |
 | `custom/chat-completions` | ⚙ | 模板预填 | 模板 / 用户填写 | 用户填写 |
 | `custom/responses` | ⚙ | 模板预填 | 模板 / 用户填写 | 用户填写 |
 | `custom/anthropic-messages` | ⚙ | 模板预填 | 模板 / 用户填写 | 用户填写 |
@@ -221,8 +227,8 @@ dsh plugin --profile web add link:./dsh-web-search-diy
                   对话 LLM 基于来源作答
 ```
 
-- **Responses**：`action.sources[]`、`open_page` / `find_in_page` 的 `action.url`、`results[]` 元数据与 `url_citation` 注解统一归一为去重来源；答案优先取 `phase: "final_answer"`。没有搜索证据时显式失败，404 会提示该端点缺少 `/responses` 路径。
-- **Anthropic Messages**：`web_search_tool_result` → `sources[]`，`citations[].cited_text` → `snippet`，`page_age` → ISO 日期；`allowed_domains` 与 `blocked_domains` 互斥（allowed 优先）；非 `20250305` 工具自动加 `allowed_callers: ["direct"]`。
+- **Responses**：`action.sources[]`、`open_page` / `find_in_page` 的 `action.url`、`results[]` 元数据与 `url_citation` 注解统一归一为去重来源；`url_citation.content`（MiniMax 形状）在块没有 snippet 时作为摘要兜底；答案优先取 `phase: "final_answer"`。没有搜索证据时显式失败，404 会提示该端点缺少 `/responses` 路径。
+- **Anthropic Messages**：`web_search_tool_result` → `sources[]`，`citations[].cited_text` → `snippet`（缺失时回落到结果项自带的 `content`，MiniMax 形状），`page_age` → ISO 日期；`allowed_domains` 与 `blocked_domains` 互斥（allowed 优先）；非 `20250305` 工具自动加 `allowed_callers: ["direct"]`；`stop_reason: "pause_turn"` 时原样追加 assistant content 继续请求（最多 3 轮）。
 - **Chat Completions**：智谱 `web_search` 工具、千问 `enable_search`、OpenRouter server tool、OpenAI 搜索模型四种变体；来源从 `message.web_search[]` 或 `annotations[]` 读取。
 - **纯工具**：结构化结果直接成为 `sources[]`，`contentField` 的长正文写入 `source.summary`，前若干条摘要拼成 `content`；没有模型回合。
 - **思考档位降级**：按 `reasoning.effort` → `output_config` → `thinking` → `reasoning_effort` 顺序逐个移除后重试。
@@ -257,10 +263,11 @@ dsh plugin --profile web add link:./dsh-web-search-diy
 | `qwen/chat-completions` | 0 | 降级符合预期（无来源） |
 | `deepseek/responses` | 0 | 降级符合预期（仅 `open_page`） |
 | `custom/chat` / `responses` / `anthropic` | 8 / 5 / 10 | 2026-10-17 验证 |
+| `minimax/search` | 10 | 2026-12-26 用 Token Plan 订阅 Key 实测 |
 
 > 2026-10-29 用真实 DeepSeek key 复测：`deepseek/search` 5 条来源，`source.summary` 1,790–2,000 字符（开启「返回正文」时改用 `content` 正文）；`deepseek/anthropic-messages` 10 条来源，并返回 4,336 字符答案。
 
-OpenAI、Anthropic、OpenRouter 尚未实测；有这些端点的实际结果，欢迎在「反馈」中补充。
+OpenAI、Anthropic、OpenRouter 与 MiniMax Server Tools 尚未实测；MiniMax Token Plan 搜索已用真实订阅 Key 实测（见上表）。有这些端点的实际结果，欢迎在「反馈」中补充。
 
 ## 已知限制
 
@@ -270,6 +277,8 @@ OpenAI、Anthropic、OpenRouter 尚未实测；有这些端点的实际结果，
 - **千问 Chat 不返回来源**；千问只对接千问 AI 平台（`maas.qianwenaiapi.com`），不接阿里云百炼。
 - **OpenAI Chat 仅 `gpt-5-search-api`**，普通模型加 tools 不生效。
 - **OpenRouter Anthropic** 的 `web_search_20250305` 别名按文档实现，尚未实测。
+- **MiniMax Server Tools 处于 Beta**：按官方文档接入 Anthropic Messages（`web_search_20250305`）与 Responses（`web_search`），来源摘要取自 `web_search_result.content` 与 `url_citation.content`；Chat Completions 不支持；未在官方文档声明的 `max_uses`、域名过滤等参数不发送。
+- **MiniMax Token Plan 搜索**：MCP 包 `minimax-coding-plan-mcp` 的 `web_search` 只是 `POST /v1/coding_plan/search` 的薄封装（请求体 `{"q": query}`）；插件直接调用同一接口并带 `MM-API-Source: Minimax-MCP`，无需安装 `uvx` / Python。该接口属于 M Plan / Token Plan 专属能力，需要订阅 Key，普通按量 Key 可能无权限；Key 与 Host 必须同地域（国际站 `https://api.minimax.io`）。实测（2026-12-26）返回 10 条 `organic`，顶层只有 `organic` 与 `base_resp`（没有 `related_searches`），`date` 可能为空字符串。
 - **Kimi Responses** 不支持 `search_context_size` / `blocked_domains`（会 400）。
 - **纯工具搜索没有模型回合**；输出上限由 `digestEntries` / `digestSnippetChars` 控制，不是模型的 token 预算。
 - **测试连接固定查询词** `OpenAI`，只用于验证连通性，不代表搜索质量。
@@ -289,7 +298,7 @@ OpenAI、Anthropic、OpenRouter 尚未实测；有这些端点的实际结果，
 
 在 Web 的 **Models** 页 / 凭据服务里保存（`$DSH_HOME/.credentials.yaml`），或在启动环境中导出。插件每次搜索动态解析，不在 provider 上保留，也不写入配置文件。当前 target 解析不出凭据时，`web_search` 不会出现在模型上下文。
 
-默认引用链按厂商：DeepSeek `DEEPSEEK_API_KEY`；Kimi `MOONSHOT_API_KEY` → `KIMI_API_KEY` → `KIMI_CODING_API_KEY`；智谱 `ZAI_CODING_CN_API_KEY` → `ZHIPU_API_KEY`；千问 `QWEN_TOKEN_PLAN_API_KEY` → `QWEN_TOKEN_PLAN_CN_API_KEY` → `DASHSCOPE_API_KEY`；OpenAI / Anthropic / OpenRouter 各一条。自定义 target 的引用名由用户填写。
+默认引用链按厂商：DeepSeek `DEEPSEEK_API_KEY`；Kimi `MOONSHOT_API_KEY` → `KIMI_API_KEY` → `KIMI_CODING_API_KEY`；智谱 `ZAI_CODING_CN_API_KEY` → `ZHIPU_API_KEY`；千问 `QWEN_TOKEN_PLAN_API_KEY` → `QWEN_TOKEN_PLAN_CN_API_KEY` → `DASHSCOPE_API_KEY`；OpenAI / Anthropic / OpenRouter 各一条；MiniMax `MINIMAX_API_KEY` → `MINIMAX_CN_API_KEY`（Token Plan 搜索用订阅 Key）。自定义 target 的引用名由用户填写。
 
 引用名必须是合法的环境变量名（字母或下划线开头，仅字母、数字、下划线）；不合法的值保存时会被拒绝，手改文件里的非法引用会被跳过并回退到下一个候选。
 
@@ -328,7 +337,7 @@ src/
 pnpm install
 pnpm run build       # Host ESM + Client CJS 双产物
 pnpm run typecheck
-pnpm test            # Host 测试（180 项）
+pnpm test            # Host 测试（199 项）
 pnpm run test:client # 重建并校验 Client 契约
 ```
 

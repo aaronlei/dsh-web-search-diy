@@ -58,6 +58,7 @@ export const ja: Record<string, string> = {
 	vendorOpenai: "OpenAI",
 	vendorAnthropic: "Anthropic",
 	vendorOpenrouter: "OpenRouter",
+	vendorMinimax: "MiniMax",
 	vendorCustom: "カスタム",
 	opt_thinking_default: "default（モデルに従う）",
 	opt_thinking_disabled: "disabled（思考オフ、高速・低コスト）",

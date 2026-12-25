@@ -11,11 +11,11 @@
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img alt="dsh plugin" src="https://img.shields.io/badge/dsh-plugin-4D6BFE?style=flat-square"></a>
 </p>
 
-> A **web search provider plugin** for the **DeepSeek Harness (DSH)**. It supplies the built-in `web_search` tool per **vendor × protocol**: three in-protocol shapes (Chat Completions / Responses / Anthropic Messages) plus standalone search, covering DeepSeek, Kimi, Zhipu, Qwen, OpenAI, Anthropic, OpenRouter, and four custom targets. Results are normalized into **structured citation sources** for the calling model to ground its answer on. The plugin also ships an observability page that records every search and can backfill history from older session logs.
+> A **web search provider plugin** for the **DeepSeek Harness (DSH)**. It supplies the built-in `web_search` tool per **vendor × protocol**: three in-protocol shapes (Chat Completions / Responses / Anthropic Messages) plus standalone search, covering DeepSeek, Kimi, Zhipu, Qwen, OpenAI, Anthropic, OpenRouter, MiniMax, and four custom targets. Results are normalized into **structured citation sources** for the calling model to ground its answer on. The plugin also ships an observability page that records every search and can backfill history from older session logs.
 
 ## Capabilities
 
-- 🧭 **Vendor × protocol matrix** — 17 official targets (13 full + 4 degraded) and 4 custom targets. Only combinations that really search appear in the vendor list; the rest live in a collapsed section with a reason.
+- 🧭 **Vendor × protocol matrix** — 20 official targets (16 full + 4 degraded) and 4 custom targets. Only combinations that really search appear in the vendor list; the rest live in a collapsed section with a reason.
 - 🎛️ **Three-layer configuration page** — search kind → protocol → vendor. Fields come from the catalog served by the host; a blank value means the combination's default.
 - 🧩 **Custom targets** — a template picker performs a one-shot fill (selection resets, nothing is saved); endpoint, path, request field names, and response field names are all editable.
 - 🧪 **Test connection** — runs one real search with the staged draft (nothing saved to the configuration) and grades the result by source quality.
@@ -43,9 +43,10 @@ Legend: ✅ full (in-protocol search + citable sources); ◐ degraded (searches,
 | OpenAI | ◐ `gpt-5-search-api` only | ✅ full `filters` / `include` | ✗ no such endpoint | ✗ |
 | Anthropic | ✗ | ✗ | ✅ native `web_search` | ✗ |
 | OpenRouter | ✅ `openrouter:web_search` | ✅ same server tool | ◐ alias, untested | ✗ |
+| MiniMax | ✗ Server Tools cover Messages / Responses only | ✅ `web_search` + `url_citation` | ✅ `web_search_20250305` | ✅ `/v1/coding_plan/search` (MCP `web_search`) |
 | Custom | ⚙ template + 4 variants | ⚙ template + `toolType` | ⚙ template + `toolType` | ⚙ template + 8 mapping fields |
 
-> 13 full, 4 degraded (OpenRouter Anthropic is pending), 4 custom. Eight `unsupported` entries exist only for the collapsed section and never create a configuration bucket.
+> 16 full, 4 degraded (OpenRouter Anthropic is pending), 4 custom. Nine `unsupported` entries exist only for the collapsed section and never create a configuration bucket.
 
 ## Install
 
@@ -147,12 +148,14 @@ Location: **Plugins → Installed plugins → the dsh-web-search-diy card** (cli
 | Responses · Zhipu / Qwen | `toolType`, `includeSources`, `reasoningEffort` |
 | Responses · DeepSeek | `toolType`; the model is locked to `deepseek-v4-pro` and `include` is not sent |
 | Responses · OpenRouter | `toolType`, `includeSources`, `engine`, `mode`, `maxResults`, `maxUses`, `maxTotalResults`, `searchContextSize`, `maxCharacters`, `userLocation`, `allowedDomains`, `excludedDomains`, `xSearch` |
+| Responses · MiniMax | `toolType`; `include`, `filters`, and other parameters absent from the vendor docs are not sent |
 | Anthropic Messages | `toolType`, `maxUses`, `thinking`, `effort`, `allowedDomains`, `blockedDomains`, `userLocation`, `responseInclusion` |
+| Anthropic Messages · MiniMax | `toolType`, `thinking`, `effort`; `max_uses`, domain filters, and other parameters absent from the vendor docs are not sent |
 | Chat · Zhipu | `searchEngine`, `count`, `searchRecencyFilter`, `contentSize`, `searchDomainFilter`, `requireSearch`, `searchPrompt`, `reasoningEffort` |
 | Chat · Qwen | `searchStrategy`, `forcedSearch`, `freshness`, `assignedSiteList`, `searchExtension`, `promptIntervene` |
 | Chat · OpenRouter | `engine`, `mode`, `maxResults`, `maxUses`, `maxTotalResults`, `searchContextSize`, `maxCharacters`, `userLocation`, `allowedDomains`, `excludedDomains`, `xSearch` |
 | Chat · OpenAI | no search parameters; the model is locked to `gpt-5-search-api` |
-| Standalone | `count`, `includeContent`, `searchEngine` / `contentSize` / `searchRecencyFilter` / `searchDomainFilter` (Zhipu), `oriQuestion` / `localization` (DeepSeek), `timeoutSeconds` (Kimi), `digestEntries`, `digestSnippetChars`; custom adds `path` and the 8 mapping fields |
+| Standalone | `count`, `includeContent`, `searchEngine` / `contentSize` / `searchRecencyFilter` / `searchDomainFilter` (Zhipu), `oriQuestion` / `localization` (DeepSeek), `timeoutSeconds` (Kimi), `digestEntries`, `digestSnippetChars` (MiniMax exposes only these two and sends just `q`); custom adds `path` and the 8 mapping fields |
 
 > `oriQuestion` sends the human prompt that triggered the search as DeepSeek's `ori_question`: whitespace collapsed, cut to 128 characters, read from the initiating Session and omitted outside one. It shares the source used by the official `web-deepseek-api` provider (`sendOriginalQuestion`).
 
@@ -188,6 +191,9 @@ Location: **Plugins → Installed plugins → the dsh-web-search-diy card** (cli
 | `openrouter/chat-completions` | ✅ | `https://openrouter.ai/api/v1` | user-supplied | `OPENROUTER_API_KEY` |
 | `openrouter/responses` | ✅ | `https://openrouter.ai/api/v1` | user-supplied | `OPENROUTER_API_KEY` |
 | `openrouter/anthropic-messages` | ◐ | `https://openrouter.ai/api` | user-supplied | `OPENROUTER_API_KEY` |
+| `minimax/anthropic-messages` | ✅ | `https://api.minimax.cn/anthropic` | `MiniMax-M4` | `MINIMAX_API_KEY` → `MINIMAX_CN_API_KEY` |
+| `minimax/responses` | ✅ | `https://api.minimax.cn/v1` | `MiniMax-M4` | same |
+| `minimax/search` | ✅ | `https://api.minimax.cn` | — | `MINIMAX_API_KEY` → `MINIMAX_CN_API_KEY` (Token Plan subscription key) |
 | `custom/chat-completions` | ⚙ | template prefill | template / user | user |
 | `custom/responses` | ⚙ | template prefill | template / user | user |
 | `custom/anthropic-messages` | ⚙ | template prefill | template / user | user |
@@ -221,8 +227,8 @@ you ──> chat LLM ──> web_search tool (model-independent)
                   chat LLM answers from the sources
 ```
 
-- **Responses**: `action.sources[]`, `open_page` / `find_in_page` `action.url`, `results[]` metadata, and `url_citation` annotations all normalize into deduplicated sources; the answer prefers `phase: "final_answer"`. A reply with no search evidence fails explicitly, and a 404 points out the missing `/responses` path.
-- **Anthropic Messages**: `web_search_tool_result` → `sources[]`, `citations[].cited_text` → `snippet`, `page_age` → ISO date; `allowed_domains` and `blocked_domains` are mutually exclusive (allowed wins); tool types other than `20250305` also send `allowed_callers: ["direct"]`.
+- **Responses**: `action.sources[]`, `open_page` / `find_in_page` `action.url`, `results[]` metadata, and `url_citation` annotations all normalize into deduplicated sources; `url_citation.content` (the MiniMax shape) backs `snippet` when a block has none; the answer prefers `phase: "final_answer"`. A reply with no search evidence fails explicitly, and a 404 points out the missing `/responses` path.
+- **Anthropic Messages**: `web_search_tool_result` → `sources[]`, `citations[].cited_text` → `snippet` (falling back to the result item's own `content`, the MiniMax shape), `page_age` → ISO date; `allowed_domains` and `blocked_domains` are mutually exclusive (allowed wins); tool types other than `20250305` also send `allowed_callers: ["direct"]`; a `stop_reason: "pause_turn"` reply is continued by appending the assistant content verbatim (up to 3 extra turns).
 - **Chat Completions**: Zhipu `web_search` tool, Qwen `enable_search`, OpenRouter server tool, OpenAI search model; sources come from `message.web_search[]` or `annotations[]`.
 - **Standalone**: structured results become `sources[]`, the `contentField` long body becomes `source.summary`, and the first few snippets form `content`; there is no model turn.
 - **Effort fallback**: drop one knob at a time in the order `reasoning.effort` → `output_config` → `thinking` → `reasoning_effort` and retry.
@@ -257,10 +263,11 @@ Real credentials, 2026-10-17 / 2026-10-18:
 | `qwen/chat-completions` | 0 | degraded as expected (no sources) |
 | `deepseek/responses` | 0 | degraded as expected (`open_page` only) |
 | `custom/chat` / `responses` / `anthropic` | 8 / 5 / 10 | verified on 2026-10-17 |
+| `minimax/search` | 10 | verified on 2026-12-26 with a Token Plan subscription key |
 
 > Re-checked with a real DeepSeek key on 2026-10-29: `deepseek/search` returned 5 sources with 1,790–2,000-character `source.summary` values (the `need_content` body is used when “include content” is on); `deepseek/anthropic-messages` returned 10 sources plus a 4,336-character answer.
 
-OpenAI, Anthropic, and OpenRouter are not verified yet; results for these endpoints are welcome under Feedback.
+OpenAI, Anthropic, OpenRouter, and the MiniMax Server Tools targets are not verified yet; the MiniMax Token Plan search has been verified with a real subscription key (see above). Results for the remaining endpoints are welcome under Feedback.
 
 ## Known limitations
 
@@ -270,6 +277,8 @@ OpenAI, Anthropic, and OpenRouter are not verified yet; results for these endpoi
 - **Qwen Chat returns no sources**; Qwen is wired to the Qwen AI Platform only (`maas.qianwenaiapi.com`), not Alibaba Cloud Model Studio.
 - **OpenAI Chat only works with `gpt-5-search-api`**; ordinary models ignore the tool.
 - **OpenRouter Anthropic** accepts the `web_search_20250305` alias per its docs, but it is not verified yet.
+- **MiniMax Server Tools are in Beta**: wired per the official docs for Anthropic Messages (`web_search_20250305`) and Responses (`web_search`), with snippets taken from `web_search_result.content` and `url_citation.content`; Chat Completions is unsupported; `max_uses`, domain filters, and other parameters absent from the vendor docs are not sent.
+- **MiniMax Token Plan search**: the `web_search` tool of the MCP package `minimax-coding-plan-mcp` is a thin wrapper over `POST /v1/coding_plan/search` (body `{"q": query}`). The plugin calls the same endpoint directly with `MM-API-Source: Minimax-MCP`, so no `uvx` / Python install is needed. The endpoint is an M Plan / Token Plan feature and needs a subscription key; a pay-as-you-go key may be rejected. The key and host must match the region (global host: `https://api.minimax.io`). A live check on 2026-12-26 returned ten `organic` items; the top level carried only `organic` and `base_resp` (no `related_searches`), and `date` may be an empty string.
 - **Kimi Responses** rejects `search_context_size` / `blocked_domains` (400).
 - **Standalone search has no model turn**; its output cap is `digestEntries` / `digestSnippetChars`, not a model token budget.
 - **Standalone source text is capped** at 2,000 characters for both `snippet` and `summary`, without splitting surrogate pairs; `dsh-tool-web` then trims `summary` to 800 by default before the model reads it.
@@ -289,7 +298,7 @@ If you hit an unsupported vendor or gateway, a protocol difference, or a field-m
 
 Store keys in the Web **Models** page / credentials service (`$DSH_HOME/.credentials.yaml`) or export them in the launching environment. The plugin resolves them per search, never retains them on the provider, and never writes them to the configuration file. While the selected target cannot resolve a credential, `web_search` is not offered to the model at all.
 
-Default chains per vendor: DeepSeek `DEEPSEEK_API_KEY`; Kimi `MOONSHOT_API_KEY` → `KIMI_API_KEY` → `KIMI_CODING_API_KEY`; Zhipu `ZAI_CODING_CN_API_KEY` → `ZHIPU_API_KEY`; Qwen `QWEN_TOKEN_PLAN_API_KEY` → `QWEN_TOKEN_PLAN_CN_API_KEY` → `DASHSCOPE_API_KEY`; one each for OpenAI / Anthropic / OpenRouter. Custom targets use a user-supplied reference.
+Default chains per vendor: DeepSeek `DEEPSEEK_API_KEY`; Kimi `MOONSHOT_API_KEY` → `KIMI_API_KEY` → `KIMI_CODING_API_KEY`; Zhipu `ZAI_CODING_CN_API_KEY` → `ZHIPU_API_KEY`; Qwen `QWEN_TOKEN_PLAN_API_KEY` → `QWEN_TOKEN_PLAN_CN_API_KEY` → `DASHSCOPE_API_KEY`; one each for OpenAI / Anthropic / OpenRouter; MiniMax `MINIMAX_API_KEY` → `MINIMAX_CN_API_KEY` (Token Plan search needs a subscription key). Custom targets use a user-supplied reference.
 
 A reference name must be a valid environment-variable name (letter/underscore start, then letters, digits, underscores). Saving rejects anything else, and an invalid reference left in a hand-edited file is skipped in favor of the next candidate.
 
@@ -328,7 +337,7 @@ src/
 pnpm install
 pnpm run build       # Host ESM + Client CJS
 pnpm run typecheck
-pnpm test            # host tests (180)
+pnpm test            # host tests (199)
 pnpm run test:client # rebuild and verify the client contract
 ```
 

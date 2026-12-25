@@ -105,7 +105,8 @@
     "zhipu",
     "bigmodel",
     "glm",
-    "kimi"
+    "kimi",
+    "minimax"
   ],
   "repository": {
     "type": "git",

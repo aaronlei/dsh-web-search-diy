@@ -114,8 +114,10 @@ describe("GET /api/web-search-diy/config", () => {
 		assert.equal(status, 200);
 		assert.equal(headers["Cache-Control"], "no-store", "the config must not be cached by the browser");
 		assert.equal(body.version, 3);
-		assert.equal(body.catalog.length, 29);
+		assert.equal(body.catalog.length, 33);
 		assert.ok(body.catalog.some((entry) => entry.id === "kimi/chat-completions" && entry.support === "unsupported"));
+		assert.ok(body.catalog.some((entry) => entry.id === "minimax/responses" && entry.support === "full"));
+		assert.ok(body.catalog.some((entry) => entry.id === "minimax/search" && entry.support === "full"));
 		assert.ok(body.catalog.filter((entry) => entry.support === "custom").length === 4);
 		assert.deepEqual(body.selection, { vendor: "deepseek", protocol: "search" }, "a fresh install opens on the DeepSeek standalone search");
 		assert.deepEqual(body.shapeDefaults, { "in-protocol": "deepseek/anthropic-messages", standalone: "deepseek/search" }, "the host declares where each shape switch lands");

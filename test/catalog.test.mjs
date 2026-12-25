@@ -1,5 +1,5 @@
 /**
- * 能力矩阵契约：17 个官方 target + 4 个自定义 + 1 个不支持项，字段与端点拼接一致。
+ * 能力矩阵契约：20 个官方 target + 4 个自定义 + 9 个不支持项，字段与端点拼接一致。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -22,15 +22,15 @@ import {
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 describe("catalog matrix", () => {
-	it("covers 17 official targets, 4 custom targets, and 8 unsupported entries", () => {
-		assert.equal(OFFICIAL_TARGET_IDS.length, 17);
+	it("covers 20 official targets, 4 custom targets, and 9 unsupported entries", () => {
+		assert.equal(OFFICIAL_TARGET_IDS.length, 20);
 		assert.equal(Object.keys(CUSTOM_TARGETS).length, 4);
-		assert.equal(Object.keys(UNSUPPORTED_CATALOG).length, 8);
+		assert.equal(Object.keys(UNSUPPORTED_CATALOG).length, 9);
 	});
 
-	it("splits official support into 13 full and 4 degraded (the pending one is marked degraded)", () => {
+	it("splits official support into 16 full and 4 degraded (the pending one is marked degraded)", () => {
 		const official = OFFICIAL_TARGET_IDS.map((id) => CATALOG[id]);
-		assert.equal(official.filter((entry) => entry.support === "full").length, 13);
+		assert.equal(official.filter((entry) => entry.support === "full").length, 16);
 		assert.equal(official.filter((entry) => entry.support === "degraded").length, 4);
 		assert.ok(official.filter((entry) => entry.support === "degraded").every((entry) => typeof entry.reason === "string" && entry.reason.length > 0));
 		/** 降级组合的来源质量必须显式标注：none 表示设计上不返回来源。 */
@@ -118,5 +118,10 @@ describe("joinEndpoint", () => {
 
 	it("does not append when the base already ends with the path", () => {
 		assert.equal(joinEndpoint("https://gateway.example/v1/tools/search", "/v1/tools/search"), "https://gateway.example/v1/tools/search");
+	});
+
+	it("joins MiniMax's Anthropic and Responses prefixes", () => {
+		assert.equal(joinEndpoint("https://api.minimax.cn/anthropic", "/v1/messages"), "https://api.minimax.cn/anthropic/v1/messages");
+		assert.equal(joinEndpoint("https://api.minimax.cn/v1", "/responses"), "https://api.minimax.cn/v1/responses");
 	});
 });

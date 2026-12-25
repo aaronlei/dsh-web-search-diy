@@ -15,10 +15,11 @@ import { asArray, asRecord, asString } from "../wire.ts";
 /**
  * 把 Anthropic 兼容 Messages 响应体归一化成 seam 标准 `WebSearchResult`。
  *
- * 来源取自 `web_search_tool_result` 块的 `web_search_result` 项；`snippet` 由
- * `citations[].cited_text` 按 URL 合并；`page_age` 归一化为 `publishedAt`；`content`
- * 取所有非空 `text` 块的拼接，与 Responses / Chat 的行为一致。结果块的 `content`
- * 是对象时表示工具失败，暴露其 `error_code`。空结果列表是有效结果。
+ * 来源取自 `web_search_tool_result` 块的 `web_search_result` 项；`snippet` 优先取
+ * `citations[].cited_text`，没有引用时回落到结果项自带的 `content`（MiniMax 形状）；
+ * `page_age` 归一化为 `publishedAt`；`content` 取所有非空 `text` 块的拼接，与
+ * Responses / Chat 的行为一致。结果块的 `content` 是对象时表示工具失败，暴露其
+ * `error_code`。空结果列表是有效结果。
  *
  * @param data - 解析后的响应体。
  * @returns 归一化结果。
@@ -68,7 +69,8 @@ export function mapAnthropicResponse(data: unknown): WebSearchResult {
 			const source: MutableSource = { url };
 			const title = asString(item.title);
 			if (title !== void 0 && title.length > 0) source.title = title;
-			const snippet = snippets.get(url);
+			const itemContent = asString(item.content);
+			const snippet = snippets.get(url) ?? (itemContent !== void 0 && itemContent.length > 0 ? itemContent : void 0);
 			if (snippet !== void 0) source.snippet = snippet;
 			const publishedAt = isoPublishedAt(item.page_age);
 			if (publishedAt !== void 0) source.publishedAt = publishedAt;
@@ -87,7 +89,9 @@ export function mapAnthropicResponse(data: unknown): WebSearchResult {
 /** 构造服务端工具声明。 */
 function toolDeclaration(options: SearchOptions): Record<string, unknown> {
 	const { settings, capability } = options;
-	const tool: Record<string, unknown> = { type: settings.toolType, name: "web_search", max_uses: settings.maxUses };
+	const tool: Record<string, unknown> = { type: settings.toolType, name: "web_search" };
+	/** MiniMax 文档只给出 type 与 name；未声明 maxUses 的 target 不发送该参数。 */
+	if (hasField(capability, "maxUses")) tool.max_uses = settings.maxUses;
 	const allowed = hasField(capability, "allowedDomains") ? splitList(settings.allowedDomains) : [];
 	const blocked = hasField(capability, "blockedDomains") ? splitList(settings.blockedDomains) : [];
 	/** 官方：allowed_domains 与 blocked_domains 不能同时出现，会 400；allowed 优先。 */
@@ -101,9 +105,14 @@ function toolDeclaration(options: SearchOptions): Record<string, unknown> {
 	return tool;
 }
 
+/** `pause_turn` 后最多续跑的轮数；超过后返回已经收集到的内容与来源。 */
+const MAX_PAUSE_CONTINUATIONS = 3;
+
 /**
  * `anthropic-messages` 协议：一次携带原生 `web_search` 服务端工具的 Anthropic 兼容
  * Messages 回合。千问端点需要 billing header，由 catalog 的 `extraSystem` 固定附加。
+ * 端点以 `stop_reason: "pause_turn"` 结束时（搜索次数达到上限），把本次 assistant
+ * content 原样追加后继续请求，直到得到最终回复或达到续跑上限。
  *
  * @param options - 本次搜索的选项快照。
  * @param apiKey - 已解析凭据。
@@ -115,27 +124,37 @@ function toolDeclaration(options: SearchOptions): Record<string, unknown> {
 export async function searchAnthropicMessages(options: SearchOptions, apiKey: string, request: WebSearchRequest, signal?: AbortSignal): Promise<WebSearchResult> {
 	const { settings, capability } = options;
 	const extraSystem = capability.search.extraSystem;
-	const body: Record<string, unknown> = {
-		model: settings.model,
-		max_tokens: settings.maxOutputTokens,
-		...(extraSystem !== void 0 ? { system: [{ type: "text", text: extraSystem }] } : {}),
-		messages: [{
-			role: "user",
-			content: [{
-				type: "text",
-				text: `Perform a web search for the query: ${request.query}`
-			}]
-		}],
-		tools: [toolDeclaration(options)],
-		...(settings.effort.length > 0 ? { output_config: { effort: settings.effort } } : {}),
-		...(settings.thinking === "disabled" ? { thinking: { type: "disabled" } } : {})
-	};
-	const data = await postSearch(options, apiKey, body, signal, {
-		"x-api-key": apiKey,
-		"anthropic-version": DEFAULT_API_VERSION
-	}, DEFAULT_API_VERSION);
+	const messages: Record<string, unknown>[] = [{
+		role: "user",
+		content: [{
+			type: "text",
+			text: `Perform a web search for the query: ${request.query}`
+		}]
+	}];
+	const blocks: unknown[] = [];
+	for (let continuation = 0; ; continuation += 1) {
+		const body: Record<string, unknown> = {
+			model: settings.model,
+			max_tokens: settings.maxOutputTokens,
+			...(extraSystem !== void 0 ? { system: [{ type: "text", text: extraSystem }] } : {}),
+			messages,
+			tools: [toolDeclaration(options)],
+			...(settings.effort.length > 0 ? { output_config: { effort: settings.effort } } : {}),
+			...(settings.thinking === "disabled" ? { thinking: { type: "disabled" } } : {})
+		};
+		const data = await postSearch(options, apiKey, body, signal, {
+			"x-api-key": apiKey,
+			"anthropic-version": DEFAULT_API_VERSION
+		}, DEFAULT_API_VERSION);
+		const response = asRecord(data);
+		const content = asArray(response?.content);
+		blocks.push(...content);
+		if (asString(response?.stop_reason) !== "pause_turn" || continuation >= MAX_PAUSE_CONTINUATIONS) break;
+		/** 多轮续跑必须原样回传 assistant 内容块（含 thinking 签名与搜索块），否则无法延续。 */
+		messages.push({ role: "assistant", content });
+	}
 	try {
-		return mapAnthropicResponse(data);
+		return mapAnthropicResponse({ content: blocks });
 	} catch (error) {
 		mapFailure(error, signal);
 	}

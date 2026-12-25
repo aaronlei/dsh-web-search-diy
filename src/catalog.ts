@@ -1,5 +1,5 @@
 /**
- * 能力矩阵：17 个官方 target + 8 条不支持项 + 4 个自定义 target。
+ * 能力矩阵：20 个官方 target + 9 条不支持项 + 4 个自定义 target。
  *
  * 这是厂商差异的单一事实源。Host 的选项解析、配置校验，以及 Client 的字段渲染都从
  * 这里读取——Client 不再自带 `OFFICIAL_ENDPOINTS` / `OFFICIAL_MODELS` 之类的副本。
@@ -14,7 +14,7 @@
  */
 
 /** 支持的厂商；`custom` 表示中转站或自建网关。 */
-export type Vendor = "deepseek" | "kimi" | "zhipu" | "qwen" | "openai" | "anthropic" | "openrouter" | "custom";
+export type Vendor = "deepseek" | "kimi" | "zhipu" | "qwen" | "openai" | "anthropic" | "openrouter" | "minimax" | "custom";
 
 /** 四种对话协议形态；`search` 是纯工具搜索，没有模型回合。 */
 export type Protocol = "chat-completions" | "responses" | "anthropic-messages" | "search";
@@ -569,10 +569,78 @@ export const CATALOG: Record<string, Capability> = {
 		fields: [...CONNECTION, ...MODEL, "toolType", "maxUses"],
 		search: { kind: "anthropic-tool", path: "/v1/messages", toolType: "web_search_20250305", sourceQuality: "partial" },
 		hints: { model: "必须填写 OpenRouter 上的模型 id" }
+	},
+	"minimax/anthropic-messages": {
+		id: "minimax/anthropic-messages",
+		vendor: "minimax",
+		protocol: "anthropic-messages",
+		support: "full",
+		title: "MiniMax · Anthropic 兼容 Messages",
+		docs: "https://platform.minimax.cn/docs/guides/server-tools#web_search",
+		defaults: {
+			baseURL: "https://api.minimax.cn/anthropic",
+			apiKeyEnv: ["MINIMAX_API_KEY", "MINIMAX_CN_API_KEY"],
+			model: "MiniMax-M4",
+			maxOutputTokens: 4096,
+			toolType: "web_search_20250305",
+			thinking: "default",
+			effort: ""
+		},
+		fields: [...CONNECTION, ...MODEL, "toolType", "thinking", "effort"],
+		search: { kind: "anthropic-tool", path: "/v1/messages", toolType: "web_search_20250305", sourceQuality: "full" },
+		hints: {
+			toolType: "官方文档指定 web_search_20250305",
+			thinking: "MiniMax-M4 开启思考，传 disabled 会 400；留空不发送",
+			effort: "留空不发送 output_config.effort（M4 默认 max）",
+			apiKeyEnv: "官方文档用 MINIMAX_API_KEY；DSH 内置 minimax-cn 用 MINIMAX_CN_API_KEY",
+			baseURL: "国际站改为 https://api.minimax.io/anthropic"
+		}
+	},
+	"minimax/responses": {
+		id: "minimax/responses",
+		vendor: "minimax",
+		protocol: "responses",
+		support: "full",
+		title: "MiniMax · Responses",
+		docs: "https://platform.minimax.cn/docs/guides/server-tools#web_search",
+		defaults: {
+			baseURL: "https://api.minimax.cn/v1",
+			apiKeyEnv: ["MINIMAX_API_KEY", "MINIMAX_CN_API_KEY"],
+			model: "MiniMax-M4",
+			maxOutputTokens: 4096,
+			toolType: "web_search"
+		},
+		fields: [...CONNECTION, ...MODEL, "toolType"],
+		search: { kind: "responses-tool", path: "/responses", toolType: "web_search", sourceQuality: "full" },
+		hints: {
+			toolType: "官方文档指定 web_search",
+			apiKeyEnv: "官方文档用 MINIMAX_API_KEY；DSH 内置 minimax-cn 用 MINIMAX_CN_API_KEY",
+			baseURL: "国际站改为 https://api.minimax.io/v1"
+		}
+	},
+	"minimax/search": {
+		id: "minimax/search",
+		vendor: "minimax",
+		protocol: "search",
+		support: "full",
+		title: "MiniMax · Token Plan 网络搜索（MCP web_search）",
+		docs: "https://platform.minimax.cn/docs/guides/token-plan-mcp-guide#web-search",
+		defaults: {
+			baseURL: "https://api.minimax.cn",
+			apiKeyEnv: ["MINIMAX_API_KEY", "MINIMAX_CN_API_KEY"],
+			digestEntries: 8,
+			digestSnippetChars: 200
+		},
+		fields: [...CONNECTION, "digestEntries", "digestSnippetChars"],
+		search: { kind: "standalone", path: "/v1/coding_plan/search", sourceQuality: "full" },
+		hints: {
+			apiKeyEnv: "需使用 M Plan / Token Plan 订阅 Key（MCP 指南的 MINIMAX_API_KEY）；普通按量 Key 可能无权限",
+			baseURL: "国际站改为 https://api.minimax.io；Key 与 Host 必须同地域"
+		}
 	}
 };
 
-/** 只用于折叠区展示的组合；它们不在 17 个官方 target 与 4 个自定义的计数内。 */
+/** 只用于折叠区展示的组合；它们不在 20 个官方 target 与 4 个自定义的计数内。 */
 export const UNSUPPORTED_CATALOG: Record<string, Capability> = {
 	"deepseek/chat-completions": {
 		id: "deepseek/chat-completions",
@@ -660,6 +728,18 @@ export const UNSUPPORTED_CATALOG: Record<string, Capability> = {
 		title: "Kimi · Chat Completions（已停止接入）",
 		docs: "https://platform.kimi.com/docs/guide/use-web-search",
 		defaults: { baseURL: "https://api.moonshot.cn/v1", apiKeyEnv: ["MOONSHOT_API_KEY"] },
+		fields: [],
+		search: { kind: "chat-tool", path: "/chat/completions", sourceQuality: "none" }
+	},
+	"minimax/chat-completions": {
+		id: "minimax/chat-completions",
+		vendor: "minimax",
+		protocol: "chat-completions",
+		support: "unsupported",
+		reason: "Server Tools 只支持 Anthropic Messages 与 OpenAI Responses；Chat Completions 没有内置 web_search",
+		title: "MiniMax · Chat Completions（无服务端搜索）",
+		docs: "https://platform.minimax.cn/docs/guides/server-tools",
+		defaults: { baseURL: "https://api.minimax.cn/v1", apiKeyEnv: ["MINIMAX_API_KEY"] },
 		fields: [],
 		search: { kind: "chat-tool", path: "/chat/completions", sourceQuality: "none" }
 	}
@@ -840,7 +920,7 @@ export const CUSTOM_TARGETS: Record<string, Capability> = {
 	}
 };
 
-/** 官方 target id 列表（17 个，不含不支持项与自定义）。 */
+/** 官方 target id 列表（20 个，不含不支持项与自定义）。 */
 export const OFFICIAL_TARGET_IDS = Object.keys(CATALOG) as TargetId[];
 
 /** 自定义 target id 列表（4 个）。 */
@@ -867,7 +947,7 @@ export const SHAPE_DEFAULT_TARGETS: Readonly<Record<Shape, TargetId>> = {
 export const DEFAULT_TARGET: TargetId = SHAPE_DEFAULT_TARGETS.standalone;
 
 /** 厂商展示顺序。 */
-export const VENDORS: readonly Vendor[] = ["deepseek", "kimi", "zhipu", "qwen", "openai", "anthropic", "openrouter", "custom"];
+export const VENDORS: readonly Vendor[] = ["deepseek", "kimi", "zhipu", "qwen", "openai", "anthropic", "openrouter", "minimax", "custom"];
 
 /** 协议展示顺序。 */
 export const PROTOCOLS: readonly Protocol[] = ["chat-completions", "responses", "anthropic-messages", "search"];

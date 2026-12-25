@@ -58,6 +58,7 @@ export const fr: Record<string, string> = {
 	vendorOpenai: "OpenAI",
 	vendorAnthropic: "Anthropic",
 	vendorOpenrouter: "OpenRouter",
+	vendorMinimax: "MiniMax",
 	vendorCustom: "Personnalisé",
 	opt_thinking_default: "default (suivre le modèle)",
 	opt_thinking_disabled: "disabled (réflexion désactivée, plus rapide)",

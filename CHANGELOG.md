@@ -5,6 +5,48 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **MiniMax Server Tools support.** New vendor `minimax` with two official targets:
+  `minimax/anthropic-messages` (`POST /anthropic/v1/messages`, tool
+  `web_search_20250305`) and `minimax/responses` (`POST /v1/responses`, tool
+  `web_search`). Both default to the MiniMax CN endpoint, model `MiniMax-M4`,
+  and the credential chain `MINIMAX_API_KEY` → `MINIMAX_CN_API_KEY`. MiniMax
+  Chat Completions remains listed as unsupported with a reason.
+- **MiniMax Token Plan `web_search`.** New `minimax/search` standalone target
+  calls the HTTP API behind the MCP tool (`POST /v1/coding_plan/search`, body
+  `{ "q": query }`, header `MM-API-Source: Minimax-MCP`) and maps `organic[]`
+  (`title` / `link` / `snippet` / `date`) into sources, so no `uvx` / Python
+  process is needed. It uses the same MiniMax credential chain and needs an
+  M Plan / Token Plan subscription key. A non-zero `base_resp.status_code` now
+  surfaces as a provider error instead of an empty result.
+- **Anthropic `pause_turn` continuation.** When a Messages response ends with
+  `stop_reason: "pause_turn"` (search limit reached), the assistant content is
+  appended verbatim and the request is repeated, up to three extra turns.
+- **Snippet fallbacks for MiniMax response shapes.** Anthropic results take
+  `web_search_result.content` when no citation supplies the snippet; Responses
+  citations take `url_citation.content`.
+
+### Changed
+
+- **`max_uses` is only sent when the target declares `maxUses`.** MiniMax's
+  documented tool declaration is just `{ type, name }`, so its targets omit the
+  parameter and the other optional Anthropic tool fields.
+- **20 official targets (16 full + 4 degraded), 9 `unsupported` entries, 4
+  custom targets.** MiniMax vendor labels added to all eight client locales;
+  the standalone template list now includes MiniMax.
+
+### Verified
+
+- `tsc --noEmit`, `tsdown`, 199 host tests, and `scripts/verify-client.mjs` all
+  pass. The MiniMax Token Plan search (`minimax/search`) was verified against
+  the live endpoint on 2026-12-26 with a real subscription key: HTTP 200, ten
+  `organic[]` results, and `base_resp.status_code = 0`. The response carried
+  only `organic` and `base_resp` (no `related_searches`), and `date` may be an
+  empty string. MiniMax Server Tools remain documentation-based.
+
 ## [2.1.4] - 2026-12-11
 
 ### Changed

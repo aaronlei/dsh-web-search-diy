@@ -1,5 +1,5 @@
 /**
- * 纯工具搜索协议：3 个兼容模板（智谱 / DeepSeek / Kimi）+ 自定义字段映射。
+ * 纯工具搜索协议：4 个兼容模板（智谱 / DeepSeek / Kimi / MiniMax）+ 自定义字段映射。
  *
  * 没有模型回合；结构化结果直接成为来源，前若干条的摘要成为 `content`。
  *
@@ -61,6 +61,17 @@ const TEMPLATES: Readonly<Record<string, StandaloneTemplate>> = {
 		contentField: "",
 		queryField: "text_query",
 		countField: "limit"
+	},
+	/** M Plan / Token Plan MCP 的 web_search 底层接口：只收 `q`，返回 organic[]。 */
+	minimax: {
+		resultsPath: "organic",
+		urlField: "link",
+		titleField: "title",
+		snippetField: "snippet",
+		dateField: "date",
+		contentField: "",
+		queryField: "q",
+		countField: ""
 	}
 };
 
@@ -155,6 +166,10 @@ function buildBody(options: SearchOptions, query: string, maxResults: number | u
 	const { settings, capability } = options;
 	const searchQuery = normalizeQuery(templateId, query);
 	const queryKey = template.queryField;
+	if (templateId === "minimax") {
+		/** 官方 MCP 只发送 `q`；结果数量不在请求里指定，返回后由 seam 截断。 */
+		return { [queryKey]: searchQuery };
+	}
 	const countKey = template.countField;
 	const requested = typeof maxResults === "number" && Number.isInteger(maxResults) ? maxResults : settings.count;
 	/** Kimi 的 `limit` 只接受 1-20；智谱与 DeepSeek 的 `count` 为 1-50。 */
@@ -261,6 +276,19 @@ function digestOf(entries: readonly unknown[], template: StandaloneTemplate, max
  * @returns 归一化结果。
  */
 export function mapStandaloneResponse(data: unknown, template: StandaloneTemplate = TEMPLATES.zhipu, limits: DigestLimits = DEFAULT_DIGEST_LIMITS): WebSearchResult {
+	/**
+	 * MiniMax 的响应在 HTTP 200 里用顶层 `base_resp.status_code` 报错（官方 MCP 客户端
+	 * 也做这一步）；不检查会把失败当成“搜索无结果”。其他厂商没有这个信封。
+	 */
+	const baseResp = asRecord(asRecord(data)?.base_resp);
+	const statusCode = baseResp?.status_code;
+	if (statusCode !== void 0 && statusCode !== 0 && statusCode !== "0") {
+		const detail = asString(baseResp?.status_msg);
+		throw new WebError(
+			`the search API returned status ${String(statusCode)}${detail !== void 0 && detail.length > 0 ? `: ${detail}` : ""}`,
+			statusCode === 1004 ? "WEB_PROVIDER_AUTH" : "WEB_PROVIDER_ERROR"
+		);
+	}
 	const entries = asArray(readPath(data, template.resultsPath));
 	const seen = new Set<string>();
 	const sources: MutableSource[] = [];
@@ -327,7 +355,9 @@ export async function searchStandalone(options: SearchOptions, apiKey: string, r
 	const { id, template } = templateOf(options);
 	const body = buildBody(options, request.query, request.maxResults, id, template);
 	options.recordRequest?.({ endpoint: options.endpoint, target: options.target, body });
-	const data = await postJson(options.endpoint, apiKey, body, signal);
+	/** 官方 minimax-coding-plan-mcp 用这个头标识 MCP 来源；直接调同一接口时保持一致。 */
+	const extraHeaders = id === "minimax" ? { "MM-API-Source": "Minimax-MCP" } : void 0;
+	const data = await postJson(options.endpoint, apiKey, body, signal, extraHeaders);
 	try {
 		return mapStandaloneResponse(data, template, { maxEntries: options.settings.digestEntries, maxSnippetChars: options.settings.digestSnippetChars });
 	} catch (error) {
