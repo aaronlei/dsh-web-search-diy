@@ -27,9 +27,11 @@ const inject = ["slots", "locale"];
 /**
  * Apply the client half: styles, dictionaries and the three slot registrations.
  *
- * `layout` is intentionally not listed in `inject`: when present it powers the
- * one-click jump from the Plugins-page card; when absent the card falls back to
- * rendering the full workspace inline, so older compositions still work.
+ * `layout` is intentionally not in `inject` so its absence never blocks slot
+ * registration. It is read via `ctx.get("layout")` — direct `ctx.layout` access
+ * throws `cannot get property "layout" without inject` under the host loader's
+ * context proxy. Any navigation failure returns `false` so the Plugins-page card
+ * falls back to the inline workspace instead of dead-clicking.
  */
 function apply(ctx: PluginContext): void {
 	ctx.effect(() => {
@@ -39,10 +41,10 @@ function apply(ctx: PluginContext): void {
 	const t = ctx.locale.bind(NS);
 
 	const openPanel = (view: WorkspaceView): boolean => {
-		const layout = ctx.layout;
-		if (layout === undefined || typeof layout.selectPanel !== "function") return false;
-		requestWorkspaceView(view);
 		try {
+			const layout = (typeof ctx.get === "function" ? ctx.get("layout") : ctx.layout) as { selectPanel?: (id: string) => void } | null | undefined;
+			if (layout === null || layout === undefined || typeof layout.selectPanel !== "function") return false;
+			requestWorkspaceView(view);
 			layout.selectPanel(ID);
 			return true;
 		} catch {

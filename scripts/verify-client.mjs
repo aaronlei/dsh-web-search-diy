@@ -158,15 +158,26 @@ console.log(`module id: ${id}`);
 if (id !== "dsh-web-search-diy") throw new Error(`unexpected module id ${id}`);
 if (typeof exports.apply !== "function") throw new Error("apply missing");
 
-// --- fake plugin ctx ----------------------------------------------------------
+// --- fake plugin ctx (mimics Cordis loader's inject-guarded service proxy) -------
 const effects = [];
 const registrations = [];
 let dictionaries = null;
 const layoutCalls = [];
-const ctx = {
+/** Services available through ctx.get(name); direct property access obeys inject. */
+const services = {
+	layout: {
+		selectPanel(panelId) {
+			layoutCalls.push(panelId);
+		}
+	}
+};
+const rawCtx = {
 	effect(fn, label) {
 		effects.push({ fn, label });
 		fn();
+	},
+	get(name) {
+		return services[name];
 	},
 	locale: {
 		register(ns, dicts) {
@@ -175,11 +186,6 @@ const ctx = {
 		},
 		bind(ns) {
 			return (key) => dictionaries?.dicts?.zh?.[key] ?? dictionaries?.dicts?.en?.[key] ?? key;
-		}
-	},
-	layout: {
-		selectPanel(panelId) {
-			layoutCalls.push(panelId);
 		}
 	},
 	slots: {
@@ -195,6 +201,15 @@ const ctx = {
 		}
 	}
 };
+/** Mirrors real DSH host behavior: ctx.layout without inject throws, which previously killed card onClick. */
+const ctx = new Proxy(rawCtx, {
+	get(target, prop, receiver) {
+		if (prop === "effect" || prop === "get") return target[prop].bind(target);
+		if (prop === "locale" || prop === "slots") return Reflect.get(target, prop, receiver);
+		if (prop in target) throw new Error(`cannot get property "${String(prop)}" without inject`);
+		return Reflect.get(target, prop, receiver);
+	}
+});
 exports.apply(ctx);
 
 console.log(`effects: ${effects.map((effect) => effect.label).join(" | ")}`);
@@ -820,6 +835,34 @@ hookStateMap = new Map();
 jumpedTree = render(false);
 if (activeNavLabel(jumpedTree) !== "搜索设置") throw new Error("config shortcut on card should open the settings view");
 console.log("plugins.bundle.config card shortcuts open the sidebar panel on settings or observability");
+
+// If layout service is absent or selectPanel throws (main not yet registered), card must fall back inline without throwing.
+const savedLayout = services.layout;
+services.layout = {
+	selectPanel() { throw new Error('layout.selectPanel: main panel "dsh-web-search-diy" is not registered'); }
+};
+try {
+	hookStateMap = new Map();
+	expand(cardVnode);
+	// find on the freshly expanded card tree, not the main workspace tree
+	let cardTree = expand(cardVnode);
+	let fallbackBtn = findButtonByText(cardTree, "打开观测概览");
+	fallbackBtn.onClick();
+	hookIndex = 0;
+	cardTree = expand(cardVnode);
+	if (nodesOfClass(cardTree, "dwsd-shell").length === 0) throw new Error("failed selectPanel must fall back to inline workspace instead of dead-clicking");
+	services.layout = undefined;
+	hookStateMap = new Map();
+	cardTree = expand(cardVnode);
+	fallbackBtn = findButtonByText(cardTree, "打开搜索设置");
+	fallbackBtn.onClick();
+	hookIndex = 0;
+	cardTree = expand(cardVnode);
+	if (nodesOfClass(cardTree, "dwsd-shell").length === 0) throw new Error("missing layout service must fall back to inline workspace");
+} finally {
+	services.layout = savedLayout;
+}
+console.log("card shortcuts degrade to inline workspace (never throw) when layout is missing or rejects selection");
 
 // --- observability page --------------------------------------------------------
 /** Nodes whose className contains one token. */

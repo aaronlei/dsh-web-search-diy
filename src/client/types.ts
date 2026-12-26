@@ -109,7 +109,13 @@ export interface PluginContext {
 		inject(name: string, fn: () => void | (() => void)): void;
 		register(options: SlotRegistration, component: (props: SlotProps) => unknown): (() => void) | void;
 	};
-	/** Host layout service; optional so older compositions degrade to inline rendering. */
+	/**
+	 * Cordis service lookup without an `inject` declaration. Direct property access
+	 * (`ctx.layout`) throws under the host's loader context when `layout` is not listed
+	 * in `inject`, whereas `ctx.get("layout")` returns the service or `undefined`.
+	 */
+	get?(name: string): unknown;
+	/** Optional direct property; resolved via `ctx.get` in practice (see above). */
 	layout?: {
 		selectPanel?: (id: string) => void;
 	};

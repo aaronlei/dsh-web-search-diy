@@ -73,6 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Plugin card shortcuts no longer dead-click on the host's `ctx` proxy.** `openPanel` accessed `ctx.layout` outside its `try/catch`; because `layout` is not listed in the client `inject` array, the host loader's context proxy threw `cannot get property "layout" without inject` on every click. Navigation now resolves the service via `ctx.get("layout")` inside a guarded `try/catch`, and any failure or missing service renders the inline workspace fallback instead of doing nothing. The stub client test now models the real `inject`-guarded `ctx` proxy and asserts the fallback paths.
 - **Plugin descriptions include MiniMax standalone search.** All eight `locale/*.json` `meta.description` strings and `package.json` now name MiniMax alongside DeepSeek, Kimi and Zhipu for standalone search, guarded by a regression test.
 
 ### Verified
